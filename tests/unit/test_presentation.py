@@ -29,12 +29,10 @@ def _ev(kind, label, **kw):
 def test_protocol_presentations_registered_on_import():
     """导入 decode 包即完成注册（同 registry 先例）；族前缀匹配。
 
-    注册顺序稳定（CSV 并集列序依赖）：协议族在前，fields（ADR-016）追加在尾。
+    列序 = 协议名字典序、fields 恒在尾（ADR-026：与插件发现/导入链解耦）。
     """
-    # 相对断言（多 agent 并行防语义冲突）：既有协议族列序冻结，fields 恒在尾
     protos = [p.protocol for p in ps.all_presentations()]
-    assert protos[:-1] == ["uart", "i2c", "spi", "uplink", "downlink", "i3c", "avsbus"]
-    assert protos[-1] == "fields"
+    assert protos == sorted(["uart", "i2c", "spi", "uplink", "downlink", "i3c", "avsbus"]) + ["fields"]
     for kind, proto in [("uart.frame", "uart"), ("uart.warn", "uart"),
                         ("i2c.transfer", "i2c"), ("i2c.addr", "i2c"),
                         ("spi.word", "spi"), ("uplink.frame", "uplink"),
@@ -66,21 +64,34 @@ def test_markdown_registered_and_fallback():
 
 
 def test_csv_header_union_matches_current_order():
-    """并集列序 = 注册序先到先得：既有列序不变，下行新列与 fields 列（ADR-016）追加在尾。"""
+    """并集列序 = 协议名字典序（fields 三列恒在尾，ADR-026）：avsbus → downlink →
+    i2c → i3c → spi → uart → uplink，族内同名列先到先得去重。"""
     cols = _csv_union_columns()
-    assert cols[:12] == ["value_or_address", "read", "data_bytes", "acks",
-                         "mosi", "miso", "word_bits", "pream_ok", "confidence",
-                         "fc_hz", "slot", "frame"]
-    assert cols[-3:] == ["fields", "source_kind", "spec"]  # fields 三列恒在尾
+    assert cols == [
+        # avsbus
+        "command", "cmd_data_type", "select", "cmd_data", "slave_ack",
+        "status_resp", "crc", "raw_mdata", "raw_sdata",
+        # downlink（value_or_address 列名与 uart/i2c 共用，在此首现）
+        "value_or_address", "fc_hz", "slot", "frame", "confidence",
+        # i2c
+        "read", "data_bytes", "acks",
+        # i3c
+        "mode", "parity", "t_bits", "ccc", "ccc_name", "pid", "bcr", "dcr",
+        # spi
+        "mosi", "miso", "word_bits",
+        # uplink
+        "pream_ok",
+        # fields 恒在尾（ADR-016）
+        "fields", "source_kind", "spec",
+    ]
     header = report_csv_rows(DecodeReport(protocol="x", params={}, events=[]))
-    assert header.splitlines()[0].startswith(
-        "idx,t_start,t_end,duration_s,kind,label,ann_class,errors,"
-        "value_or_address,read,data_bytes,acks,mosi,miso,word_bits,"
-        "pream_ok,confidence,fc_hz,slot,frame,")
-    assert header.splitlines()[0].endswith(",fields,source_kind,spec,schema_version")
+    first = header.splitlines()[0]
+    assert first.startswith("idx,t_start,t_end,duration_s,kind,label,ann_class,errors,")
+    assert first.endswith(",fields,source_kind,spec,schema_version")
 
 
 def test_csv_rows_fill_only_own_protocol_columns():
+    """行内只填本族列（按列名取索引断言，对列序演化免疫）。"""
     rep = DecodeReport(protocol="mix", params={}, events=[
         UartEvent(kind="uart.frame", t_start=0.0, t_end=1e-4, label="F", value=0x41),
         I2cEvent(kind="i2c.transfer", t_start=1e-4, t_end=2e-4, label="W",
@@ -88,13 +99,20 @@ def test_csv_rows_fill_only_own_protocol_columns():
     ])
     rows = report_csv_rows(rep).strip().splitlines()
     assert len(rows) == 3
-    n_cols = len(rows[0].split(","))  # 相对断言基准 = 实际表头列数
+    header = rows[0].split(",")
+    idx = {name: i for i, name in enumerate(header)}
+    base = {"idx", "t_start", "t_end", "duration_s", "kind", "label",
+            "ann_class", "errors", "schema_version"}
     uart = rows[1].split(",")
-    assert uart[8] == "65" and uart[9:-1] == [""] * (n_cols - 10)
+    assert uart[idx["value_or_address"]] == "65"
+    assert all(uart[i] == "" for name, i in idx.items()
+               if name not in base | {"value_or_address"})
     assert uart[-1] == "1.0"
     i2c = rows[2].split(",")
-    assert i2c[8] == "81" and i2c[9] == "False" and i2c[10] == "12 34" and i2c[11] == "AN"
-    assert i2c[12:-1] == [""] * (n_cols - 13)
+    assert (i2c[idx["value_or_address"]], i2c[idx["read"]],
+            i2c[idx["data_bytes"]], i2c[idx["acks"]]) == ("81", "False", "12 34", "AN")
+    assert all(i2c[i] == "" for name, i in idx.items()
+               if name not in base | {"value_or_address", "read", "data_bytes", "acks"})
     assert i2c[-1] == "1.0"
 
 
@@ -108,11 +126,12 @@ def test_csv_rejects_unregistered_kind_instead_of_silent_fallback():
 
 def test_all_preview_kinds_union_contains_downlink():
     kinds = all_preview_kinds()
-    assert kinds[:-1] == ("uart.frame", "i2c.transfer", "i2c.addr",
-                          "spi.transfer", "spi.word", "uplink.frame",
-                          "downlink.packet", "i3c.transfer", "i3c.addr",
-                          "i3c.ccc", "i3c.daa", "avsbus.frame",
-                          "avsbus.warn", "avsbus.resync")
+    # 并集序 = 协议名字典序（ADR-026），fields.split 恒在尾
+    assert kinds[:-1] == ("avsbus.frame", "avsbus.warn", "avsbus.resync",
+                          "downlink.packet", "i2c.transfer", "i2c.addr",
+                          "i3c.transfer", "i3c.addr", "i3c.ccc", "i3c.daa",
+                          "spi.transfer", "spi.word", "uart.frame",
+                          "uplink.frame")
     assert kinds[-1] == "fields.split"
 
 

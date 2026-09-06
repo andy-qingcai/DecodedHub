@@ -56,14 +56,19 @@ def presentation_of(kind: str) -> Presentation | None:
 
 
 def all_presentations() -> tuple[Presentation, ...]:
-    """全部已注册约定（注册顺序——CSV 并集列序依赖它的稳定性）。"""
-    return tuple(_PRESENTATIONS.values())
+    """全部已注册约定，按协议名字典序、fields 恒在尾（ADR-026）。
+
+    并集列序与插件发现/包导入链彻底解耦：顺序是协议名的纯函数，
+    跨平台、跨加载序确定；新增协议族在其名字典序位置插入专有列。
+    """
+    return tuple(sorted(_PRESENTATIONS.values(),
+                        key=lambda p: (p.protocol == "fields", p.protocol)))
 
 
 def all_preview_kinds() -> tuple[str, ...]:
-    """全部协议 preview_kinds 的并集（注册顺序去重）。"""
+    """全部协议 preview_kinds 的并集（all_presentations 顺序去重）。"""
     out: list[str] = []
-    for p in _PRESENTATIONS.values():
+    for p in all_presentations():
         for k in p.preview_kinds:
             if k not in out:
                 out.append(k)

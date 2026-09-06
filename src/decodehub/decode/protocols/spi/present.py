@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ...events import SpiEvent
+from .events import SpiEvent
 from ...presentation import Presentation, register_presentation
 
 

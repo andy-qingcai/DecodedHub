@@ -1,6 +1,6 @@
 # ADR-013 · 呈现注册表：协议特化呈现移到协议侧（decode/presentation.py）
 
-- 状态：已接受（2026-09-03）
+- 状态：已接受（2026-09-03）；**列序契约经 ADR-026 修订**（协议名字典序、fields 恒在尾，与注册顺序解耦）
 - 背景：`render/format.py` 硬编码了全部协议的呈现细节——`_KIND_CN` 中文类型名表、
   `_detail` 的 `isinstance(UartEvent/I2cEvent/SpiEvent/UplinkEvent)` 内容列分支、
   `report_csv_rows` 的协议专有列取值，`render/plots.py` 硬编码 `("uart","i2c","spi")`

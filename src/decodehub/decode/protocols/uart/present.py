@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ...events import UartEvent
+from .events import UartEvent
 from ...presentation import Presentation, ascii_byte as _ascii, register_presentation
 
 

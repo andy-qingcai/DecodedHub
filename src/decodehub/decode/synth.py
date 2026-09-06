@@ -1,25 +1,31 @@
-"""合成与导出助手（兼容门面，ADR-012）。
+"""合成与导出助手（兼容门面，ADR-012/026）。
 
-各协议的合成编码器已拆分至 decodehub.decode.protocols/<协议>/encode.py
-（与解码器同目录，原理见各协议 README.md）；此处保留通用助手（analogify /
-save_kingst_csv）并对全部编码器做兼容再导出。
+各协议的合成编码器在 decodehub.decode.protocols/<协议>/encode.py；本模块保留
+通用助手（analogify / save_kingst_csv），历史符号 ``encode_<protocol>`` 经
+模块 __getattr__ 惰性转发到协议目录——新协议无需在此登记。
 """
 
 from __future__ import annotations
 
+import importlib
+
 import numpy as np
 
 from ..shared.waves import AnalogChannel, DigitalWave
-from .protocols.uart.encode import encode_uart  # noqa: F401
-from .protocols.i2c.encode import encode_i2c  # noqa: F401
-from .protocols.spi.encode import encode_spi  # noqa: F401
-from .protocols.i3c.encode import encode_i3c  # noqa: F401
-from .protocols.avsbus.encode import encode_avsbus  # noqa: F401
-from .protocols.uplink.encode import encode_uplink  # noqa: F401
-from .protocols.downlink.encode import encode_downlink  # noqa: F401
 
-__all__ = ["encode_uart", "encode_i2c", "encode_spi", "encode_i3c", "encode_avsbus", "encode_uplink",
-           "encode_downlink", "analogify", "save_kingst_csv"]
+
+def __getattr__(name: str):
+    if name.startswith("encode_"):
+        from .plugins import load_plugins
+
+        proto = name[len("encode_"):]
+        for desc in load_plugins():
+            if desc.protocol == proto:
+                mod = importlib.import_module(f"{desc.module}.encode")
+                return getattr(mod, name)
+    raise AttributeError(
+        f"{__name__!r} 无属性 {name!r}（协议编码器在 protocols/<p>/encode.py）"
+    )
 
 
 # -------------------------------------------------------------- 模拟化 ---

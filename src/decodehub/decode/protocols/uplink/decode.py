@@ -20,7 +20,7 @@ from typing import Any
 import numpy as np
 
 from ....shared.waves import AnalogChannel
-from ...events import UplinkEvent
+from .events import UplinkEvent
 from ...graph import Param
 from ...registry import register
 from .._shared import pick_channel as _pick_channel, require_uniform as _require_uniform

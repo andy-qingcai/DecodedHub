@@ -205,7 +205,7 @@ register_fields("sensorx.frame",
 | CRC 预设/参数能表达 | 规格 `crc.algo`/内联参数（**不写代码**） |
 | 引擎预设覆盖不了的校验算法 | 包内 `checks.py` 纯函数 + `register_check_fn` |
 | 载荷的变换/解扰/解码 | 包内纯函数 + `register_field_fn`（规格 `process` 引用） |
-| 协议进 decodehub 核心 | `decode/protocols/<p>/` 五件套（ADR-012：decode/encode/binding/README + fields），随核心测试与发布 |
+| 协议进 decodehub 核心 | `decode/protocols/<p>/` 自描述目录（ADR-012/026：decode/encode/binding/present/events + payload 载荷提取钩子），随核心测试与发布 |
 | 自有报文格式（不进核心） | 独立协议包（如上），规格与代码同仓不同层 |
 
 ### 命名空间与接线

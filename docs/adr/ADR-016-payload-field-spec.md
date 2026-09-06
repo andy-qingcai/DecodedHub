@@ -1,6 +1,6 @@
 # ADR-016 · payload 字段规格：一种语言描述、同一套算法结算（decode/fields.py + field_split 节点）
 
-- 状态：已接受（2026-09-04）
+- 状态：已接受（2026-09-04）；协议侧 payload 提取器迁移已由 ADR-026 完成（`protocols/<p>/payload.py`）
 - 背景：总线级解码（信号→帧）已由各协议节点解决，但**帧 payload 的小字段切分**
   此前没有机制——`I2cEvent.data_bytes` / `UplinkEvent.data_bits` 等原始载荷虽已
   结构化保留在事件上，字段语义全靠各协议 `present.py` 的 detail_fn 手写格式化。

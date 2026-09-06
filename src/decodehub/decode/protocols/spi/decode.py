@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 from ....shared.waves import DigitalWave
-from ...events import SpiEvent
+from .events import SpiEvent
 from ...graph import Param
 from ...registry import register
 

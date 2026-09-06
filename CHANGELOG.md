@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- Protocol plugins are now discovered by scanning `decode/protocols/` folders
+  for a self-describing `PLUGIN` descriptor: adding a protocol touches only its
+  own folder, no central file (ADR-026).
+- Per-protocol event types moved to `protocols/<p>/events.py` and payload
+  extractors to `protocols/<p>/payload.py`; legacy import paths
+  (`decodehub.decode.events.UartEvent`, `decode.synth.encode_uart`, ...) keep
+  working via lazy forwarding.
+- Event-export CSV/presentation union column order is now sorted by protocol
+  name with `fields` always last (previously registration order); consumers
+  parsing by column name are unaffected.
+
 ## 0.3.0 - 2026-09-05
 
 - Add passive I3C Basic SDR decoding with CCC, DAA, parity/T-bit validation,

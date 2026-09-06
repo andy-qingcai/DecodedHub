@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ...events import I3cEvent
+from .events import I3cEvent
 from ...presentation import Presentation, register_presentation
 
 

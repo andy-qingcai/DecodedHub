@@ -5,7 +5,7 @@ detail_fn 缺省 = label 原文（下行包的 label 已含槽位/帧号摘要�
 
 from __future__ import annotations
 
-from ...events import DownlinkEvent
+from .events import DownlinkEvent
 from ...presentation import Presentation, register_presentation
 
 

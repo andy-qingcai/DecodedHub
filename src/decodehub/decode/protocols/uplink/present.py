@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ...events import UplinkEvent
+from .events import UplinkEvent
 from ...presentation import Presentation, register_presentation
 
 

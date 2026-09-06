@@ -88,4 +88,4 @@ format enum、headless runner 的导出遍历序。新增导出格式 = 登记�
 
 **JSON**：`DecodeReport` → `{"protocol", "params", "counts", "events": [event.to_dict(), …]}`（事件含全部专有字段）。
 
-**CSV**：公共列 `idx,t_start,t_end,duration_s,kind,label,ann_class,errors` + 协议专有列（同一注册表按注册顺序展开并集：`value_or_address,read,data_bytes,acks,mosi,miso,word_bits,pream_ok,confidence,fc_hz,slot,frame`；行内只填所属协议注册的列）。
+**CSV**：公共列 `idx,t_start,t_end,duration_s,kind,label,ann_class,errors` + 协议专有列（注册表按**协议名字典序**展开并集、列名先到先得去重，`fields/source_kind/spec` 三列恒在尾，ADR-026；具体列清单以 `decode/presentation.py` 注册表为单一权威，本文不复述以免漂移；行内只填所属协议注册的列）。

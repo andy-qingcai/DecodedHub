@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 from ....shared.waves import DigitalWave
-from ...events import AvsBusEvent
+from .events import AvsBusEvent
 from ...graph import Param
 from ...registry import register
 from ...schema import register_error_codes

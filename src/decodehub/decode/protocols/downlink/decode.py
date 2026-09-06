@@ -17,7 +17,8 @@ from __future__ import annotations
 from typing import Any
 
 from ....shared.waves import AnalogChannel
-from ...events import DecodedEvent, DownlinkEvent
+from ...events import DecodedEvent
+from .events import DownlinkEvent
 from ...graph import Param
 from ...registry import register
 from .dpsk import decode_downlink, downlink_profile

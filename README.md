@@ -163,7 +163,7 @@ src/decodehub/
 
 ## 扩展
 
-- **新协议**：协议目录五件套（`decode.py` 解码 + `encode.py` 编码 + `binding.py` 绑定声明 + `present.py` 呈现 + `README.md` 原理）→ 注册 `PluginDescriptor` → 往返测试。外部包通过 Python entry point 组 `decodehub.protocols` 投放，插件 API 版本为 `1`；引擎/网关/应用层不需硬编码协议名。
+- **新协议**：新建 `decode/protocols/<proto>/` 自描述目录（`decode.py` 解码 + `encode.py` 编码 + `binding.py` 绑定声明 + `present.py` 呈现 + `events.py` 事件 + 可选 `payload.py` 载荷提取 + `README.md` 原理；`__init__.py` 暴露 `PLUGIN` 描述符）→ 目录扫描自动发现，**除本目录外零文件改动**（ADR-026）→ 往返测试。外部包通过 Python entry point 组 `decodehub.protocols` 投放，插件 API 版本为 `1`；引擎/网关/应用层不需硬编码协议名。
 - **新格式**：`adapters/<name>.py` 声明 `AdapterSpec` + 在 `SPECS` 中登记 + 样本测试；嗅探、选项校验和能力目录自动派生。
 - 详见 [docs/30-architecture.md 扩展指南](docs/30-architecture.md)。
 

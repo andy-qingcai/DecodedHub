@@ -166,15 +166,22 @@ DISCOVERY ──lock_source(成功)──▶ SOURCE_LOCKED ──lock_protocol(�
 阶段失败。能力矩阵再与采集 `AdapterSpec`、事件 schema 合并，因此新增协议
 不会要求在 CLI/MCP 中维护另一份枚举。
 
-**新增协议**（ADR-012/013/014：一协议一目录，预计 ~350 行 + 文档 + 测试）：
-1. `decode/protocols/<proto>/decode.py` 实现 `Node`（INPUTS/OUTPUTS/PARAMS/run，参数必附 doc——目录文案由它派生），事件继承 `DecodedEvent`；
-2. `decode/protocols/<proto>/encode.py` 合成编码器（往返测试的编码方向）；
-3. `decode/protocols/<proto>/binding.py` 协议绑定（角色/通道数需求/参数路由/锚依赖声明，ADR-014）；
-4. `decode/protocols/<proto>/present.py` 注册呈现约定（ADR-013：中文名/内容列/CSV 专有列/是否上时序图/preview kind）；
-5. `decode/protocols/<proto>/README.md` **编解码原理文档**（波形模型/发送侧/接收侧/参数/事件/测试锚点）；
-6. 暴露 `PluginDescriptor(protocol, module, node_type, version="1")`；内置协议加入
-   `BUILTIN_PLUGINS`，外部发行包声明 `decodehub.protocols` entry point；
-7. `tests/property/` 往返测试，并用事件 schema 契约测试固定发布字段。
+**新增协议**（ADR-012/013/014/026：一协议一目录，目录即插件，**零外部改动**，
+预计 ~400 行 + 文档 + 测试）：
+1. `decode/protocols/<proto>/decode.py` 实现 `Node`（INPUTS/OUTPUTS/PARAMS/run，参数必附 doc——目录文案由它派生）；
+2. `decode/protocols/<proto>/events.py` 事件类型（继承 `DecodedEvent`；旧路径 `decode.events.<X>Event` 经惰性转发兼容）；
+3. `decode/protocols/<proto>/encode.py` 合成编码器（往返测试的编码方向）；
+4. `decode/protocols/<proto>/binding.py` 协议绑定（角色/通道数需求/参数路由/锚依赖声明，ADR-014）；
+5. `decode/protocols/<proto>/present.py` 注册呈现约定（ADR-013：中文名/内容列/CSV 专有列/是否上时序图/preview kind）；
+6. `decode/protocols/<proto>/payload.py`（可选）载荷提取器，`register_payload_extractor` 注册（ADR-016）；
+7. `decode/protocols/<proto>/README.md` **编解码原理文档**（波形模型/发送侧/接收侧/参数/事件/测试锚点）；
+8. `__init__.py` 导入上述模块完成注册并暴露 `PLUGIN = PluginDescriptor(protocol, module=__name__, node_type="<proto>_decode")`——`plugins.py` 目录扫描即自动发现，`BUILTIN_PLUGINS` 为派生值而非手工清单；
+9. 外部发行包无需进入 protocols/ 目录：声明 `decodehub.protocols` entry point 即可；
+10. `tests/property/` 往返测试，并用事件 schema 契约测试固定发布字段。
+
+引擎/网关/呈现/应用层与 `plugins.py`/`events.py`/`synth.py` 均零改动。
+新增协议族的 CSV 专有列按协议名字典序插入并集，`fields` 恒在尾（ADR-026
+将列序从注册顺序解耦为协议名的纯函数）。
 
 **协议客制图**（可选，ADR-022）：通用时序图表达不了的"协议自身最佳显示"
 （星座图/眼图/包结构图……）→ 新建 `render/contrib/<proto>.py` 自注册

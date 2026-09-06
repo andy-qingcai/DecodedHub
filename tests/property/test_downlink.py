@@ -124,14 +124,15 @@ class TestDownlinkRoundTrip:
         p = services.export_events(st, "json", None, source="ch2")
         data = json.loads(p.read_text())
         assert data["protocol"] == "downlink"
-        # CSV 协议专有列（ADR-013 注册表）：下行行填充 value/fc_hz/slot/frame/confidence
-        # （fields 三列由 ADR-016 追加在并集尾部，下行列位置不变）
+        # CSV 协议专有列（ADR-013 注册表；列序 = 协议名字典序，ADR-026）：
+        # 下行行填充 value/fc_hz/slot/frame/confidence，fields 三列恒在并集尾部
         csv_p = services.export_events(st, "csv", None, source="ch2")
         lines = csv_p.read_text().strip().splitlines()
-        assert ",pream_ok,confidence,fc_hz,slot,frame," in lines[0]
+        col = {name: i for i, name in enumerate(lines[0].split(","))}
         assert lines[0].endswith(",fields,source_kind,spec,schema_version")
         pk = next(l for l in lines[1:] if "downlink.packet" in l).split(",")
-        assert pk[8] != "" and pk[16] != "" and pk[17] != "" and pk[18] != "" and pk[19] != ""
+        for name in ("value_or_address", "fc_hz", "slot", "frame", "confidence"):
+            assert pk[col[name]] != "", name
 
 
 class TestDownlinkConfigurable:

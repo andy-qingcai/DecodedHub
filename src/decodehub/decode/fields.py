@@ -1004,8 +1004,10 @@ def all_field_specs() -> tuple[str, ...]:
 
 
 # ================================================================ 载荷提取 ===
+# 提取器全部由协议侧注册（protocols/<p>/payload.py，ADR-016/026）：
+# 协议包被插件发现导入时即注册，本模块不内置任何协议清单。
 
-def _bits_to_bytes(bits: list[int]) -> bytes:
+def bits_to_bytes(bits: list[int]) -> bytes:
     """位列表 → 字节（首 bit = 首字节 MSB，尾部补零对齐）。"""
     out = bytearray()
     for i, b in enumerate(bits):
@@ -1015,45 +1017,11 @@ def _bits_to_bytes(bits: list[int]) -> bytes:
     return bytes(out)
 
 
-def _uart_payload(ev: DecodedEvent) -> bytes | None:
-    if ev.kind != "uart.frame":
-        return None
-    width_bits = getattr(ev, "data_bits", 8)
-    return (ev.value & ((1 << width_bits) - 1)).to_bytes(max(1, (width_bits + 7) // 8), "big")
-
-
-def _i2c_payload(ev: DecodedEvent) -> bytes | None:
-    data = getattr(ev, "data_bytes", None)
-    return bytes(data) if data else None
-
-
-def _spi_payload(ev: DecodedEvent) -> bytes | None:
-    words = getattr(ev, "words", None)
-    mosi = [w[0] for w in words if w[0] is not None]
-    return bytes(mosi) if mosi else None
-
-
-def _uplink_payload(ev: DecodedEvent) -> bytes | None:
-    bits = getattr(ev, "data_bits", None)
-    return _bits_to_bytes(bits) if bits else None
-
-
-def _downlink_payload(ev: DecodedEvent) -> bytes | None:
-    bits = getattr(ev, "bits", None)
-    return _bits_to_bytes(bits) if bits else None
-
-
-_PAYLOAD_EXTRACTORS: dict[str, Callable[[DecodedEvent], bytes | None]] = {
-    "i2c": _i2c_payload,
-    "uart": _uart_payload,
-    "spi": _spi_payload,
-    "uplink": _uplink_payload,
-    "downlink": _downlink_payload,
-}
+_PAYLOAD_EXTRACTORS: dict[str, Callable[[DecodedEvent], bytes | None]] = {}
 
 
 def register_payload_extractor(family: str, fn: Callable[[DecodedEvent], bytes | None]) -> None:
-    """注册协议族 → 载荷提取器（覆盖式——预留协议侧五件套迁移），覆盖时告警。"""
+    """注册协议族 → 载荷提取器（协议目录 payload.py 调用；覆盖时告警）。"""
     if family in _PAYLOAD_EXTRACTORS:
         logging.getLogger(__name__).warning("payload 提取器覆盖注册: %s", family)
     _PAYLOAD_EXTRACTORS[family] = fn

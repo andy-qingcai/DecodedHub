@@ -13,7 +13,7 @@ from typing import Any
 import numpy as np
 
 from ....shared.waves import DigitalWave
-from ...events import UartEvent
+from .events import UartEvent
 from ...graph import Param
 from ...registry import register
 

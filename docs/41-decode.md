@@ -27,6 +27,8 @@
 
 ## 2. 事件模型（发布语言）
 
+基座（`DecodedEvent`/`DecodeReport`）在 `decode/events.py`；各协议事件类型随协议目录就地定义（`protocols/<p>/events.py`，ADR-026），旧导入路径 `decode.events.<X>Event` 经惰性转发保持可用。
+
 ```python
 @dataclass
 class DecodedEvent:                 # 一切解码器的事件基类
@@ -96,6 +98,8 @@ ambiguous；HDR-DDR/TSP/TSL/BT 只发 unsupported 事件，不推测电气驱动
 兜底，方便排障但不把它误当成已通过机器契约。
 
 ## 4. 合成波形发生器（`synth.py`，测试矢量的编码方向）
+
+各协议 `encode_<p>` 的实现随协议目录（`protocols/<p>/encode.py`），经 `synth.py` 惰性转发保持下述签名可达（ADR-026）；`synth.py` 本体只保留 `analogify`/`save_kingst_csv` 通用助手。
 
 ```
 encode_uart(bytes, baud, nd, parity, stop, invert, order,

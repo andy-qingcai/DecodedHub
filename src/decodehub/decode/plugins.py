@@ -1,16 +1,19 @@
-"""显式协议插件发现（阶段 B）。
+"""协议插件发现——目录即插件，无中心清单（ADR-026）。
 
-内置协议走固定 descriptor，外部包可通过 ``decodehub.protocols`` entry point
-提供模块或 ``PluginDescriptor``。旧的 ``protocols`` 包仍可被直接导入，兼容
-既有调用方；正常初始化不再依赖中心包的全量 import side effect。
+内置协议不再登记在任何中心元组里：发现器扫描 ``decodehub.decode.protocols``
+下每个子包并读取其 ``PLUGIN`` 描述符，**新增协议 = 新建 ``protocols/<p>/``
+自描述目录，其余文件零改动**。外部包仍可通过 ``decodehub.protocols``
+entry point 提供模块或 ``PluginDescriptor``；旧的 ``protocols`` 包仍可被
+直接导入，兼容既有调用方。
 """
 
 from __future__ import annotations
 
 import importlib
-from types import ModuleType
+import pkgutil
 from dataclasses import dataclass
 from importlib import metadata
+from types import ModuleType
 from typing import Any, Iterable
 
 
@@ -24,17 +27,36 @@ class PluginDescriptor:
 
 PLUGIN_API_VERSION = "1"
 
-BUILTIN_PLUGINS: tuple[PluginDescriptor, ...] = (
-    PluginDescriptor("uart", "decodehub.decode.protocols.uart", "uart_decode"),
-    PluginDescriptor("i2c", "decodehub.decode.protocols.i2c", "i2c_decode"),
-    PluginDescriptor("spi", "decodehub.decode.protocols.spi", "spi_decode"),
-    PluginDescriptor("uplink", "decodehub.decode.protocols.uplink", "uplink_decode"),
-    PluginDescriptor("downlink", "decodehub.decode.protocols.downlink", "downlink_decode"),
-    PluginDescriptor("i3c", "decodehub.decode.protocols.i3c", "i3c_decode"),
-    PluginDescriptor("avsbus", "decodehub.decode.protocols.avsbus", "avsbus_decode"),
-)
-
 _loaded: dict[str, PluginDescriptor] = {}
+
+
+def discover_builtin() -> tuple[PluginDescriptor, ...]:
+    """扫描 protocols/ 子包的 PLUGIN 描述符（按协议名排序，跨平台确定序）。"""
+    from . import protocols as _pkg
+
+    out: list[PluginDescriptor] = []
+    for mod in pkgutil.iter_modules(_pkg.__path__):
+        if not mod.ispkg:
+            continue  # _shared 等辅助模块不是插件
+        pkg = importlib.import_module(f"{_pkg.__name__}.{mod.name}")
+        plugin = getattr(pkg, "PLUGIN", None)
+        if not isinstance(plugin, PluginDescriptor):
+            raise ValueError(
+                f"协议目录 {mod.name!r} 缺少合法 PLUGIN 描述符"
+                f"（自描述契约：__init__.py 必须定义 PLUGIN = PluginDescriptor(...)，ADR-026）"
+            )
+        out.append(plugin)
+    out.sort(key=lambda d: d.protocol)
+    return tuple(out)
+
+
+def __getattr__(name: str):
+    # 兼容旧导出名：BUILTIN_PLUGINS 由目录派生，不再是手工维护的常量元组
+    if name == "BUILTIN_PLUGINS":
+        derived = discover_builtin()
+        globals()["BUILTIN_PLUGINS"] = derived
+        return derived
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _coerce_external_descriptor(ep, obj: Any) -> PluginDescriptor:
@@ -100,8 +122,8 @@ def _validate_loaded(desc: PluginDescriptor) -> None:
 
 
 def load_plugins(extra: Iterable[PluginDescriptor] | None = None) -> tuple[PluginDescriptor, ...]:
-    """加载并校验内置/外部协议，重复调用幂等。"""
-    descriptors = tuple(BUILTIN_PLUGINS) + tuple(extra or ()) + tuple(_external_descriptors())
+    """加载并校验内置（目录发现）/外部协议，重复调用幂等。"""
+    descriptors = discover_builtin() + tuple(extra or ()) + tuple(_external_descriptors())
     seen: set[str] = set()
     for desc in descriptors:
         if desc.protocol in seen:
@@ -118,3 +140,13 @@ def load_plugins(extra: Iterable[PluginDescriptor] | None = None) -> tuple[Plugi
         _validate_loaded(desc)
         _loaded[desc.protocol] = desc
     return tuple(_loaded[p.protocol] for p in descriptors if p.protocol in _loaded)
+
+
+def resolve_protocol_symbol(name: str) -> Any | None:
+    """按名在各协议包上解析符号（协议事件类等惰性兼容导出的唯一实现）。"""
+    for desc in load_plugins():
+        mod = importlib.import_module(desc.module)
+        obj = getattr(mod, name, None)
+        if obj is not None:
+            return obj
+    return None

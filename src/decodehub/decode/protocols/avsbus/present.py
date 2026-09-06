@@ -1,6 +1,6 @@
 """AVSBus 呈现注册。"""
 
-from ...events import AvsBusEvent
+from .events import AvsBusEvent
 from ...presentation import Presentation, register_presentation
 
 
