@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add the decoder authoring guide (docs/44): per-file contracts, copyable
+  templates, load-chain semantics, test/registration requirements, and a PR
+  checklist for the folder-as-plugin workflow (ADR-026).
 - Protocol plugins are now discovered by scanning `decode/protocols/` folders
   for a self-describing `PLUGIN` descriptor: adding a protocol touches only its
   own folder, no central file (ADR-026).

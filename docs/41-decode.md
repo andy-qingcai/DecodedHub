@@ -1,6 +1,8 @@
 # 41 · 解码上下文（Decode）—— 图引擎与协议算法
 
 > 状态：已定案 · C3 核心域 · 算法 essence 参照 sigrok libsigrokdecode（UART/I2C/SPI pd.py）与 Saleae Analyzer 数据模型，独立实现
+>
+> 新增协议的逐件契约、代码模板与验收清单见 [44-decode-authoring-guide.md](44-decode-authoring-guide.md)。
 
 ## 1. 图引擎
 
