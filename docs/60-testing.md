@@ -51,6 +51,16 @@
 | W9 | freq ∈ {100k, 1M, 10M} | 零误差（位速率透明） |
 | W10 | 随机位置插入 line reset ×3；ACK 码型混合序列 | 复位可恢复、后续包零误差；wait/fault/ack-invalid/ok 混合正确 |
 | W11 | JTAG→SWD 附着序列（TAP 复位 51/60 时钟 + 0xE79E）；裸魔数；附着序列与 reset/wait 穿插 | 序列识别为 swd.jtag_to_swd 事件且零 req-framing 误报；无前导高游程的裸魔数仍告警；后续包零误差 |
+| CA1 | std 数据帧字段往返 × baud {125k, 500k, 1M} | ID/RTR/DLC/数据/ACK 零误差（硬同步采样对位速率透明） |
+| CA2 | 扩展帧 29 位 ID（0x00000000 / 0x1FFFFFFF / 常规） | SRR/IDE/扩展 ID 重组正确 |
+| CA3 | 远程帧（RTR=1，DLC=8 无数据段） | remote 标注、data_bytes 恒空、CRC 照常校验 |
+| CA4 | 背靠背 3 帧（帧间隔仅 3 位） | 全部解出零误差 |
+| CA5 | 填充密集帧（ID 0x000、0x00/0xFF 数据）去填充；stuff_error 注入 | 去填充零误差；6 连同 → stuff 帧作废事件 + 下一帧重同步恢复 |
+| CA6 | crc_error / acked=False 注入 | crc（数值照常解出）/ no-ack 错误字段；不中断码流 |
+| CA7 | fdf 帧（r0 隐性）+ 后续正常帧 | can-fd 告警 + 跳过重同步；后续帧零误差；无误报 error-frame |
+| CA8 | 采集数据相中途截断；发端钟差 ±2%（drift_ppm=20000） | truncated 事件（ID 已解出）；硬同步吸收钟差零误差 |
+| CA9 | 反相探头（全波形取反 + invert=True） | 与基线解码一致 |
+| CA10 | 独立锚点：手写位流+长除 CRC+手写 ISO 填充（CRC 末 5 连同 → 定界符前填充位）；帧中段起采恢复 | 布局/填充/CRC 不依赖编码器自证；定界符前填充位正确消费；垃圾帧诚实标注、空闲边界后帧恢复 |
 | E1 | 采集尾截断 | truncated 事件 + 前序完整 |
 | G1 | 图级：环/类型失配/缺输入/未知参数 | 构建期拒绝（异常消息含规则名） |
 
