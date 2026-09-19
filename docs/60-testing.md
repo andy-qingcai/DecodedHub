@@ -40,6 +40,16 @@
 | S8 | 词中 CS 翻转 | cs-midword WARN + 词复位 |
 | C1–C6 | I3C SDR、legacy I2C、奇校验/T-bit、CCC、DAA、HDR/ambiguity | 语义正确；不支持模式明确事件化；坏帧可恢复 |
 | A1–A5 | AVSBus controller/target、命令字段、CRC-3、状态、截断/重同步 | 32-clock 帧语义与参考 CRC 一致；错误不中断后续帧 |
+| W1 | DP 读 / AP 写字段与数据；背靠背零 idle 包 | 46-clock 包语义（8 请求 + turnaround + 3 ACK + 33 数据）逐字段零误差 |
+| W2 | WAIT / FAULT / 非法 ACK 码型 | ack/wait/fault/ack-invalid 事件化；data 为空；不中断后续包 |
+| W3 | line reset（SWDIO 连续高 ≥50 时钟）插入与恢复 | swd.reset 事件一次/游程；复位后包正常解出；全 1 数据流量不误触发 |
+| W4 | 请求/数据奇校验错注入（读/写各向） | req-parity / data-parity 错误字段；数值照常解出；解码不中断 |
+| W5 | 采集尾截断（数据相中途）；非法请求帧（stop=1） | truncated / req-framing 事件；坏帧后重同步恢复 |
+| W6 | 下降沿采样（sample_edge=falling） | 与上升沿解出一致 |
+| W7 | 通道配置错误（不存在/单通道） | 构建期 ValueError（配置错误 fail fast） |
+| W8 | 随机包矩阵 ×40（DP/AP×读/写×全地址×0/0xFFFFFFFF/随机数）× idle 0/2/5 | decode(encode(x))==x 零误差 |
+| W9 | freq ∈ {100k, 1M, 10M} | 零误差（位速率透明） |
+| W10 | 随机位置插入 line reset ×3；ACK 码型混合序列 | 复位可恢复、后续包零误差；wait/fault/ack-invalid/ok 混合正确 |
 | E1 | 采集尾截断 | truncated 事件 + 前序完整 |
 | G1 | 图级：环/类型失配/缺输入/未知参数 | 构建期拒绝（异常消息含规则名） |
 

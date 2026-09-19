@@ -1,0 +1,203 @@
+"""ARM SWD（Serial Wire Debug）两线被动解码器。
+
+协议事实（ARM IHI0031 ADIv5 §4.4；ADIv6 包格式相同）：
+- 两线：SWCLK（host 驱动时钟）、SWDIO（双向数据，LSB 先行）；
+- 发送方在 SWCLK 下降沿驱动 SWDIO，接收方在上升沿采样（``sample_edge`` 可反选）；
+- 包结构：8 位请求 [start=1, APnDP, RnW, A2, A3, P(奇), stop=0, park=1]
+  → 1 turnaround → 3 位 ACK（OK=001 / WAIT=010 / FAULT=100，LSB 先行）
+  → ACK=OK 时：读 = 33 位（数据 + 奇校验）+ 1 turnaround；
+  写 = 1 turnaround + 33 位（数据 + 奇校验）；
+- line reset：SWDIO 连续 ≥50 时钟高（``swd.reset`` 事件；被打断的半包静默丢弃）。
+
+解码错误是事件字段（ADR-004）：req-parity / data-parity / wait / fault /
+ack-invalid / req-framing / truncated。解码永不中断，恢复点 = 下一包起始位。
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from ....shared.waves import DigitalWave
+from .events import SwdEvent
+from ...graph import Param
+from ...registry import register
+from ...schema import register_error_codes
+
+
+register_error_codes({
+    "req-parity", "data-parity", "ack-invalid", "req-framing", "wait", "fault",
+})
+
+_ACK_NAMES = {0b001: "ok", 0b010: "wait", 0b100: "fault"}
+
+
+@register
+class SwdDecodeNode:
+    TYPE = "swd_decode"
+    INPUTS = {"in": "digital"}
+    OUTPUTS = {"out": "events"}
+    PARAMS = {
+        "clk": Param("str", default="", doc="SWCLK 通道名（空 = 第 1 通道）"),
+        "dio": Param("str", default="", doc="SWDIO 通道名（空 = 第 2 通道）"),
+        "sample_edge": Param("enum", default="rising", choices=("rising", "falling"),
+                             doc="SWDIO 采样时钟沿（标准为上升沿）"),
+        "reset_clocks": Param("int", default=50, lo=2, hi=1000000,
+                              doc="SWDIO 连续高 ≥N 时钟判为 line reset（spec ≥50）"),
+    }
+
+    def run(self, inputs: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
+        wave: DigitalWave = inputs["in"]
+        names = list(wave.channels)
+        clk = params["clk"] or (names[0] if names else "")
+        dio = params["dio"] or (names[1] if len(names) > 1 else "")
+        for n in (clk, dio):
+            if n and n not in names:
+                raise ValueError(f"通道 {n!r} 不存在；可用: {names}")
+        if not clk or not dio:
+            raise ValueError("缺少 SWDIO 通道；SWD 需要 SWCLK + SWDIO 两个数字通道")
+        if dio == clk:
+            raise ValueError(f"SWCLK 与 SWDIO 不能是同一通道 {clk!r}")
+
+        target = 1 if params["sample_edge"] == "rising" else 0
+        clk_t, clk_lv = wave.edge_stream(clk)
+        sample_times = clk_t[clk_lv == target]
+        thr = int(params["reset_clocks"])
+
+        events: list[SwdEvent] = []
+        # 连续高时钟游程（全状态计数）：≥thr → line reset，每游程只报一次
+        high_run, run_t0, reset_emitted = 0, 0.0, False
+        # 请求锚定每高游程至多一次：游程中途不再重复取 8 位窗口，避免复位
+        # 游程尾部与后续包位流粘连错位（低电平即清除，正常包间游程天然断开）
+        run_anchored = False
+        last_t = wave.t_start
+
+        IDLE, REQ, TURN, ACK, DATA = range(5)
+        state, turn_next = IDLE, IDLE
+        buf = nbits = 0
+        pkt_t0 = 0.0
+        req: dict | None = None
+        ack_val = ack_n = 0
+        data_val = dn = 0
+
+        for st in sample_times:
+            t = float(st)
+            last_t = t
+            bit = wave.level_at(dio, t)
+
+            if bit:
+                if high_run == 0:
+                    run_t0 = t
+                high_run += 1
+                if high_run == thr and not reset_emitted:
+                    events.append(SwdEvent(
+                        "swd.reset", run_t0, t,
+                        f"总线复位（SWDIO 连续高 ≥{thr} 时钟）",
+                        clocks=high_run, ann_class="warn"))
+                    reset_emitted = True
+                    run_anchored = True
+                    state, req = IDLE, None  # 复位打断的半包静默丢弃
+            else:
+                high_run = 0
+                reset_emitted = False
+                run_anchored = False
+
+            if state == TURN:            # 方向切换时钟，值不采样
+                state = turn_next
+            elif state == IDLE:
+                if bit and not run_anchored:
+                    state, buf, nbits = REQ, 1, 1
+                    pkt_t0 = t
+                    run_anchored = True
+            elif state == REQ:
+                buf |= bit << nbits
+                nbits += 1
+                if nbits == 8:
+                    if (buf >> 6) & 1 != 0 or (buf >> 7) & 1 != 1:
+                        # 全 1 窗口（stop 恒 0 的真请求不可能）= 未达阈值的高游程
+                        # （短复位/JTAG-SWD 序列前缀）：静默重同步，不刷告警
+                        if buf != 0xFF:
+                            events.append(SwdEvent(
+                                "swd.warn", pkt_t0, t,
+                                f"请求帧不合法（0b{buf:08b}）",
+                                errors=["req-framing"], ann_class="warn"))
+                        state = IDLE    # 重同步：从下个高电平位重新找起始位
+                    else:
+                        apndp, rnw = (buf >> 1) & 1, (buf >> 2) & 1
+                        a2, a3, p = (buf >> 3) & 1, (buf >> 4) & 1, (buf >> 5) & 1
+                        odd = (apndp + rnw + a2 + a3 + p) % 2 == 1
+                        req = {"apndp": apndp, "rnw": rnw,
+                               "addr": (a3 << 1 | a2) << 2,
+                               "errors": [] if odd else ["req-parity"]}
+                        state, turn_next = TURN, ACK
+                        ack_val = ack_n = 0
+            elif state == ACK:
+                ack_val |= bit << ack_n
+                ack_n += 1
+                if ack_n == 3:
+                    name = _ACK_NAMES.get(ack_val)
+                    if name == "ok":
+                        data_val = dn = 0
+                        if req["rnw"]:   # 读：目标继续驱动数据，无 turnaround
+                            state = DATA
+                        else:            # 写：先 turnaround 换 host 驱动
+                            state, turn_next = TURN, DATA
+                    elif name:
+                        errors = list(req["errors"]) + [name]
+                        events.append(_transfer(req, name, None, pkt_t0, t, errors))
+                        state = IDLE
+                    else:
+                        errors = list(req["errors"]) + ["ack-invalid"]
+                        events.append(SwdEvent(
+                            "swd.transfer", pkt_t0, t,
+                            f"{_base(req)} [ACK={ack_val:03b}]", errors=errors,
+                            ann_class="err", ack="bad",
+                            apndp=req["apndp"], rnw=req["rnw"], addr=req["addr"]))
+                        state = IDLE
+            else:  # DATA：32 位数据（LSB 先行）+ 1 位奇校验
+                if dn < 32:
+                    data_val |= bit << dn
+                    dn += 1
+                else:
+                    errors = list(req["errors"])
+                    if (bin(data_val).count("1") + bit) % 2 != 1:
+                        errors.append("data-parity")
+                    events.append(_transfer(req, "ok", data_val, pkt_t0, t, errors))
+                    if req["rnw"]:       # 读包以 turnaround 收尾；写包即止
+                        state, turn_next = TURN, IDLE
+                    else:
+                        state = IDLE
+
+        # 采集结束仍有半包 → truncated 事件（ADR-004：缺陷是字段不是异常）
+        if state == REQ and nbits:
+            events.append(SwdEvent(
+                "swd.warn", pkt_t0, last_t, f"请求截断（{nbits}/8 位）",
+                errors=["truncated"], ann_class="warn"))
+        elif req is not None and (state in (ACK, DATA)
+                                  or (state == TURN and turn_next == DATA)):
+            ack = "" if state in (ACK, TURN) else "ok"
+            events.append(_transfer(req, ack, None, pkt_t0, last_t,
+                                    list(req["errors"]) + ["truncated"]))
+
+        events.sort(key=lambda e: (e.t_start, e.t_end))
+        return {"out": events}
+
+
+def _base(req: dict) -> str:
+    return (f"{'AP' if req['apndp'] else 'DP'} "
+            f"{'R' if req['rnw'] else 'W'} 0x{req['addr']:X}")
+
+
+def _transfer(req: dict, ack: str, data: int | None,
+              t0: float, t1: float, errors: list[str]) -> SwdEvent:
+    if ack == "ok" and data is not None:
+        label = f"{_base(req)} = 0x{data:08X}"
+    elif ack == "ok":
+        label = f"{_base(req)} [截断]"
+    elif ack == "":
+        label = f"{_base(req)} [无应答]"
+    else:
+        label = f"{_base(req)} [{ack.upper()}]"
+    return SwdEvent("swd.transfer", t0, t1, label, errors=errors,
+                    ann_class="data" if not errors else "err",
+                    apndp=req["apndp"], rnw=req["rnw"], addr=req["addr"],
+                    ack=ack, data=data)
