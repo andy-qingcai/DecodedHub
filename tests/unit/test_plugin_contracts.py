@@ -16,7 +16,7 @@ def test_all_existing_protocols_load_through_descriptors() -> None:
     plugins = _module("decodehub.decode.plugins")
     # 目录扫描按协议名字典序发现（ADR-026：确定序，跨平台一致）
     assert [item.protocol for item in plugins.load_plugins()] == sorted(
-        ["uart", "i2c", "spi", "uplink", "downlink", "i3c", "avsbus", "swd", "can"]
+        ["uart", "i2c", "spi", "uplink", "downlink", "i3c", "avsbus", "swd", "can", "emmc"]
     )
 
 
