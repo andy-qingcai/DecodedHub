@@ -7,7 +7,10 @@
   → 1 turnaround → 3 位 ACK（OK=001 / WAIT=010 / FAULT=100，LSB 先行）
   → ACK=OK 时：读 = 33 位（数据 + 奇校验）+ 1 turnaround；
   写 = 1 turnaround + 33 位（数据 + 奇校验）；
-- line reset：SWDIO 连续 ≥50 时钟高（``swd.reset`` 事件；被打断的半包静默丢弃）。
+- line reset：SWDIO 连续 ≥50 时钟高（``swd.reset`` 事件；被打断的半包静默丢弃）；
+- JTAG→SWD 附着序列（IHI0031 B4.3.3）：≥50 时钟高（TAP 复位）后紧跟 16 位魔数
+  0xE79E（MSB 先行）→ ``swd.jtag_to_swd`` 事件，魔数位流不进 SWD 状态机；
+  无 ≥50 高游程前导的裸魔数属 spec 外位流，仍按 req-framing 告警。
 
 解码错误是事件字段（ADR-004）：req-parity / data-parity / wait / fault /
 ack-invalid / req-framing / truncated。解码永不中断，恢复点 = 下一包起始位。
@@ -29,6 +32,28 @@ register_error_codes({
 })
 
 _ACK_NAMES = {0b001: "ok", 0b010: "wait", 0b100: "fault"}
+# JTAG→SWD 魔数（IHI0031 B4.3.3，线序 MSB 先行）；阈值命中点向前窥探的采样点数
+# （覆盖 TAP 复位拖长到 ~80 时钟后仍紧跟魔数的实现）
+_JTAG_TO_SWD = 0xE79E
+_SEQ_PEEK_BITS = 48
+
+
+def _peek_jtag_seq(wave: DigitalWave, dio: str, sample_times, i: int) -> int:
+    """line reset 阈值命中点（采样点 i）向前窥探：后续 48 个采样点内是否出现
+    JTAG→SWD 魔数。命中返回魔数首位相对当前点的偏移（≥1），否则 0。
+
+    spec 要求魔数前必有 >50 TMS 高时钟，因此在阈值命中点窥探——既有协议依据，
+    又天然排除普通报文位流撞上魔数的误报（真请求 stop=0，与魔数 b6=1 必然分叉）。
+    """
+    window = [wave.level_at(dio, float(sample_times[k]))
+              for k in range(i + 1, min(i + 1 + _SEQ_PEEK_BITS, len(sample_times)))]
+    for j in range(len(window) - 15):
+        v = 0
+        for b in window[j : j + 16]:      # 首采样位为 MSB（线序）
+            v = (v << 1) | b
+        if v == _JTAG_TO_SWD:
+            return j + 1
+    return 0
 
 
 @register
@@ -69,6 +94,8 @@ class SwdDecodeNode:
         # 请求锚定每高游程至多一次：游程中途不再重复取 8 位窗口，避免复位
         # 游程尾部与后续包位流粘连错位（低电平即清除，正常包间游程天然断开）
         run_anchored = False
+        # JTAG→SWD 魔数位流剩余跳过数：这些采样点不进 SWD 状态机（防伪请求告警）
+        suppress = 0
         last_t = wave.t_start
 
         IDLE, REQ, TURN, ACK, DATA = range(5)
@@ -79,7 +106,7 @@ class SwdDecodeNode:
         ack_val = ack_n = 0
         data_val = dn = 0
 
-        for st in sample_times:
+        for i, st in enumerate(sample_times):
             t = float(st)
             last_t = t
             bit = wave.level_at(dio, t)
@@ -96,11 +123,22 @@ class SwdDecodeNode:
                     reset_emitted = True
                     run_anchored = True
                     state, req = IDLE, None  # 复位打断的半包静默丢弃
+                    seq_off = _peek_jtag_seq(wave, dio, sample_times, i)
+                    if seq_off:              # 魔数紧跟（含 TAP 填充高位）→ 序列事件
+                        events.append(SwdEvent(
+                            "swd.jtag_to_swd",
+                            float(sample_times[i + seq_off]),
+                            float(sample_times[i + seq_off + 15]),
+                            "JTAG→SWD 切换序列（0xE79E）", ann_class="warn"))
+                        suppress = seq_off + 16
             else:
                 high_run = 0
                 reset_emitted = False
                 run_anchored = False
 
+            if suppress > 0:             # 魔数位流：高游程照常计数，状态机跳过
+                suppress -= 1
+                continue
             if state == TURN:            # 方向切换时钟，值不采样
                 state = turn_next
             elif state == IDLE:

@@ -150,6 +150,49 @@ def test_w5_bad_request_framing_warns_then_resyncs():
     assert tr.data == 0x42 and not tr.errors  # 重同步后正常解包
 
 
+def test_w11_jtag_to_swd_sequence_recognized_without_framing_warns():
+    # spec 序列：≥50 时钟高（TAP 复位）+ 16 位魔数 0xE79E（MSB 先行）
+    wave = encode_swd([
+        {"jtag_to_swd": 51, "apndp": 0, "rnw": 1, "addr": 0x0,
+         "ack": "ok", "data": 0x01020304},
+    ])
+    events = run_swd(wave)
+    kinds = [e.kind for e in events]
+    assert "swd.jtag_to_swd" in kinds
+    assert "swd.reset" in kinds          # TAP 复位高游程本身 ≥50 时钟，照常报告
+    assert not [e for e in events if e.errors == ["req-framing"]]  # 不再误报
+    (seq,) = [e for e in events if e.kind == "swd.jtag_to_swd"]
+    assert seq.t_end > seq.t_start and not seq.errors
+    (tr,) = transfers(events)
+    assert tr.data == 0x01020304 and not tr.errors  # 序列后的包正常解码
+    ts = [(e.t_start, e.t_end) for e in events]
+    assert ts == sorted(ts)
+
+
+def test_w11_magic_with_tap_padding_before_sequence():
+    # TAP 复位拖长到 60 时钟（魔数前有填充高位）仍可识别
+    wave = encode_swd([
+        {"jtag_to_swd": 60, "apndp": 1, "rnw": 0, "addr": 0x4,
+         "ack": "ok", "data": 0xA},
+    ])
+    events = run_swd(wave)
+    assert len([e for e in events if e.kind == "swd.jtag_to_swd"]) == 1
+    assert not [e for e in events if e.errors == ["req-framing"]]
+    (tr,) = transfers(events)
+    assert tr.data == 0xA and not tr.errors
+
+
+def test_w11_bare_magic_without_leading_high_run_stays_a_warning():
+    # spec 要求魔数前有 ≥50 时钟高游程；裸魔数按未知位流告警，不发序列事件
+    wave = encode_swd([
+        {"jtag_to_swd": 0, "apndp": 0, "rnw": 1, "addr": 0x0,
+         "ack": "ok", "data": 1},
+    ])
+    events = run_swd(wave)
+    assert not [e for e in events if e.kind == "swd.jtag_to_swd"]
+    assert [e for e in events if e.errors == ["req-framing"]]
+
+
 def test_w6_falling_edge_sampling():
     wave = encode_swd([
         {"apndp": 1, "rnw": 1, "addr": 0x4, "ack": "ok", "data": 0x0F1E2D3C},

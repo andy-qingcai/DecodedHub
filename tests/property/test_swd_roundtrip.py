@@ -75,6 +75,27 @@ def test_w10_line_resets_interleaved_are_recoverable():
         assert not t.errors
 
 
+def test_w11_attach_style_sequence_interleaves_cleanly():
+    """附着序列（TAP 复位 + 0xE79E 魔数）+ 复位 + 混合应答包全链路零误报。"""
+    pkts = [
+        {"jtag_to_swd": 60, "apndp": 0, "rnw": 1, "addr": 0x0,
+         "ack": "ok", "data": 0xBAADF00D},
+        {"apndp": 1, "rnw": 0, "addr": 0x4, "ack": "ok", "data": 0x1},
+        {"reset": 55, "apndp": 0, "rnw": 1, "addr": 0x8, "ack": "wait"},
+        {"apndp": 0, "rnw": 0, "addr": 0xC, "ack": "ok", "data": 0x2},
+    ]
+    events = run_swd(encode_swd(pkts, idle_clocks=1))
+    assert len([e for e in events if e.kind == "swd.jtag_to_swd"]) == 1
+    assert not [e for e in events if e.errors == ["req-framing"]]
+    trs = transfers(events)
+    assert len(trs) == 4
+    assert trs[0].data == 0xBAADF00D and not trs[0].errors
+    assert trs[2].ack == "wait" and trs[2].errors == ["wait"]
+    assert trs[3].data == 0x2 and not trs[3].errors
+    ts = [(e.t_start, e.t_end) for e in events]
+    assert ts == sorted(ts)
+
+
 def test_w10_ack_variety_roundtrip():
     rng = random.Random(11)
     pkts = [

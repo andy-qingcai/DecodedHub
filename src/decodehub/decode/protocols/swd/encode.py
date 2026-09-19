@@ -5,6 +5,8 @@ from __future__ import annotations
 from ....shared.waves import DigitalWave
 
 _ACK_BITS = {"ok": (1, 0, 0), "wait": (0, 1, 0), "fault": (0, 0, 1)}
+# JTAG→SWD 切换序列 0xE79E（IHI0031 B4.3.3，线序 = MSB 先行）
+_JTAG_MAGIC = (1, 1, 1, 0, 0, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 0)
 
 
 def _odd_parity(value: int, n: int) -> int:
@@ -25,7 +27,9 @@ def encode_swd(
 
     packets 每项：{apndp, rnw, addr(字节地址 0x0/0x4/0x8/0xC), ack, data}；
     可选 "reset"：包前置 line reset 的时钟数（复位后自动补空闲，给出干净
-    的下一包起始边界）；ack 可为名称（"ok"/"wait"/"fault"）或 0..7 原始码。
+    的下一包起始边界）；可选 "jtag_to_swd"：包前置附着序列的 TAP 复位高
+    时钟数（0 = 裸魔数，无前导高游程），随后发 16 位魔数 0xE79E 并补空闲；
+    ack 可为名称（"ok"/"wait"/"fault"）或 0..7 原始码。
     req_parity_error / data_parity_error 翻转对应校验位，制造错误样本。
     """
     half = 0.5 / freq
@@ -54,6 +58,13 @@ def encode_swd(
         for _ in range(int(p.get("reset", 0))):
             clock(1)                       # line reset：SWDIO 连续高
         if p.get("reset"):
+            for _ in range(max(2, int(idle_clocks))):
+                clock(0)
+        if "jtag_to_swd" in p:             # 附着序列：TAP 复位高 + 魔数（线序 MSB 先行）
+            for _ in range(int(p["jtag_to_swd"])):
+                clock(1)
+            for b in _JTAG_MAGIC:
+                clock(b)
             for _ in range(max(2, int(idle_clocks))):
                 clock(0)
         apndp, rnw = int(p["apndp"]), int(p["rnw"])

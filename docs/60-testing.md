@@ -50,6 +50,7 @@
 | W8 | 随机包矩阵 ×40（DP/AP×读/写×全地址×0/0xFFFFFFFF/随机数）× idle 0/2/5 | decode(encode(x))==x 零误差 |
 | W9 | freq ∈ {100k, 1M, 10M} | 零误差（位速率透明） |
 | W10 | 随机位置插入 line reset ×3；ACK 码型混合序列 | 复位可恢复、后续包零误差；wait/fault/ack-invalid/ok 混合正确 |
+| W11 | JTAG→SWD 附着序列（TAP 复位 51/60 时钟 + 0xE79E）；裸魔数；附着序列与 reset/wait 穿插 | 序列识别为 swd.jtag_to_swd 事件且零 req-framing 误报；无前导高游程的裸魔数仍告警；后续包零误差 |
 | E1 | 采集尾截断 | truncated 事件 + 前序完整 |
 | G1 | 图级：环/类型失配/缺输入/未知参数 | 构建期拒绝（异常消息含规则名） |
 

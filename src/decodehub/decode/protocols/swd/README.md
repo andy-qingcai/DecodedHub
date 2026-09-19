@@ -29,7 +29,8 @@ turnaround 交还 host；**写**包 ACK 后先 1 个 turnaround 再由 host 驱�
 **变化沿** → `DigitalWave.from_segments` 压缩。每时钟 = 下降沿驱动本位 + 半周期后
 上升沿；turnaround 时钟不驱动（SWDIO 保持，模拟释放/上拉）。扰动参数：
 `req_parity_error` / `data_parity_error` 翻转对应校验位即得错误样本；`reset`
-在包前置 line reset（并自动补空闲，给出干净的下一包起始边界）。
+在包前置 line reset（并自动补空闲，给出干净的下一包起始边界）；`jtag_to_swd`
+在包前置附着序列（值为 TAP 复位高时钟数，随后发 16 位魔数 0xE79E 并补空闲）。
 
 ## 解码器（decode.py）
 
@@ -48,10 +49,16 @@ turnaround 交还 host；**写**包 ACK 后先 1 个 turnaround 再由 host 驱�
    `data-parity`，数值照常解出（ADR-004）。
 4. **截断**：采集结束仍有半包 → `truncated`（请求阶段为 `swd.warn`，其后为
    带 `truncated` 的 `swd.transfer`）；level_at 冻结外推语义见 shared/waves。
-5. 已知边界：JTAG→SWD 切换序列（0xE79E，含 0 位）不专门识别，呈现为
-   1–2 条 `req-framing` 告警；全 1 的高游程（短复位/空闲上拉）静默忽略。SWD
-   无包间定界符，上述校验即全部重同步机制——损坏时钟计数会级联错位，
-   这是被动解码的固有限制。
+5. **JTAG→SWD 附着序列**（IHI0031 B4.3.3）：line reset 阈值命中点向前窥探
+   48 个采样点，若 ≥50 时钟高（TAP 复位）之后紧跟 16 位魔数 0xE79E（MSB
+   先行，允许 TAP 复位拖长），发 `swd.jtag_to_swd` 事件并让魔数位流跳过
+   SWD 状态机——不产生伪请求告警。窥探仅由阈值命中触发，既有协议依据，
+   又天然排除普通报文撞上魔数的误报（真请求 stop=0 与魔数 b6=1 必然分叉）；
+   TAP 复位高游程本身 ≥50 时钟，`swd.reset` 照常报告（魔数后通常还有一次
+   真正的 line reset 激活 SW-DP）。
+6. 已知边界：无 ≥50 高游程前导的裸魔数属 spec 外位流，按 `req-framing`
+   告警呈现（不发序列事件）；SWD 无包间定界符，上述校验即全部重同步
+   机制——损坏时钟计数会级联错位，这是被动解码的固有限制。
 
 ## 参数
 
@@ -68,6 +75,7 @@ turnaround 交还 host；**写**包 ACK 后先 1 个 turnaround 再由 host 驱�
 |---|---|---|
 | `swd.transfer` | `apndp / rnw / addr / ack / data` | 每请求包一个；`addr` 为字节地址（A[3:2]<<2）；`ack` = ok/wait/fault/bad/""；`data` 仅 OK 且完整时非空 |
 | `swd.reset` | `clocks` | line reset；`t_end` = 阈值触发时刻 |
+| `swd.jtag_to_swd` | — | JTAG→SWD 附着序列（≥50 高时钟后紧跟 0xE79E）；span = 魔数 16 位 |
 | `swd.warn` | — | 请求帧不合法 / 请求截断 |
 
 错误码表：`req-parity`（请求校验错）、`data-parity`（数据校验错）、`wait` /

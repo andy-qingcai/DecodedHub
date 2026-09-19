@@ -12,7 +12,8 @@ def _is_transfer(ev: SwdEvent) -> bool:
 
 register_presentation(Presentation(
     protocol="swd",
-    kind_cn={"swd.transfer": "SWD", "swd.reset": "SWD·复位", "swd.warn": "SWD!"},
+    kind_cn={"swd.transfer": "SWD", "swd.reset": "SWD·复位",
+             "swd.jtag_to_swd": "SWD·JTAG切换", "swd.warn": "SWD!"},
     detail_fn=lambda ev: ev.label,
     event_fields=("apndp", "rnw", "addr", "ack", "data", "clocks"),
     csv_columns=(
