@@ -61,6 +61,18 @@
 | CA8 | 采集数据相中途截断；发端钟差 ±2%（drift_ppm=20000） | truncated 事件（ID 已解出）；硬同步吸收钟差零误差 |
 | CA9 | 反相探头（全波形取反 + invert=True） | 与基线解码一致 |
 | CA10 | 独立锚点：手写位流+长除 CRC+手写 ISO 填充（CRC 末 5 连同 → 定界符前填充位）；帧中段起采恢复 | 布局/填充/CRC 不依赖编码器自证；定界符前填充位正确消费；垃圾帧诚实标注、空闲边界后帧恢复 |
+| SD1 | 规范 §4.5 CRC7 三条示例位串（CMD0/CMD17/CMD17 响应，40 位保护域） | crc7 与规范公布值逐位一致（独立于编码器的锚点） |
+| SD2 | §4.5 示例整帧手工波形（不经 encode.py）CMD0/CMD17/R1 | 帧结构（start/tx/index/arg/CRC7/end）逐字段零误差 |
+| SD3 | 命令矩阵 ×20 索引（0..63 全代表）× 边界参数 | 命令 index/arg/crc_ok 往返零误差 |
+| SD4 | R1/R3/R4/R5/R6/R7 按前导命令上下文分类；RCA/flags 语义字段提取；无上下文形态降级（索引 63→r3） | rtype 序列正确；rca/flags 提取一致；R3/R4 crc_ok=None |
+| SD5 | R2 136 位载荷往返（120 位 CID/CSD 内容 + 边界全 1）+ crc_error 注入 | payload 逐位一致；crc_ok False + crc 错误字段；不中断 |
+| SD6 | 命令/响应 CRC 错注入 | crc_ok=False、errors=["crc"]、数值照常解出、后续帧零误差 |
+| SD7 | R3/R4 的 CRC 位为保留 `111111` | crc_ok=None 且零误报 |
+| SD8 | 采集尾截断；帧中段起采 | truncated 事件；一次 framing + 滑窗重锁，后续帧干净恢复 |
+| SD9 | 下降沿采样等价；通道配置错误（不存在/同通道/单通道） | 解码一致；构建期 ValueError（fail fast） |
+| SD10 | 随机对话矩阵 ×40 对（全响应类型 × 随机参数/payload）× NCR {2,4,8} | decode(encode(x))==x 零误差；事件全局时间有序 |
+| SD11 | freq ∈ {100k, 1M, 25M} × drift_ppm {0, 500} | 零误差（位速率/钟漂透明） |
+| SD12 | 空闲段穿插（30/12/44 时钟）+ 帧间 NCR=2 | 空闲不产生事件；顺序正确 |
 | E1 | 采集尾截断 | truncated 事件 + 前序完整 |
 | G1 | 图级：环/类型失配/缺输入/未知参数 | 构建期拒绝（异常消息含规则名） |
 
