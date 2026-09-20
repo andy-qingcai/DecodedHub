@@ -40,6 +40,39 @@
 | S8 | 词中 CS 翻转 | cs-midword WARN + 词复位 |
 | C1–C6 | I3C SDR、legacy I2C、奇校验/T-bit、CCC、DAA、HDR/ambiguity | 语义正确；不支持模式明确事件化；坏帧可恢复 |
 | A1–A5 | AVSBus controller/target、命令字段、CRC-3、状态、截断/重同步 | 32-clock 帧语义与参考 CRC 一致；错误不中断后续帧 |
+| W1 | DP 读 / AP 写字段与数据；背靠背零 idle 包 | 46-clock 包语义（8 请求 + turnaround + 3 ACK + 33 数据）逐字段零误差 |
+| W2 | WAIT / FAULT / 非法 ACK 码型 | ack/wait/fault/ack-invalid 事件化；data 为空；不中断后续包 |
+| W3 | line reset（SWDIO 连续高 ≥50 时钟）插入与恢复 | swd.reset 事件一次/游程；复位后包正常解出；全 1 数据流量不误触发 |
+| W4 | 请求/数据奇校验错注入（读/写各向） | req-parity / data-parity 错误字段；数值照常解出；解码不中断 |
+| W5 | 采集尾截断（数据相中途）；非法请求帧（stop=1） | truncated / req-framing 事件；坏帧后重同步恢复 |
+| W6 | 下降沿采样（sample_edge=falling） | 与上升沿解出一致 |
+| W7 | 通道配置错误（不存在/单通道） | 构建期 ValueError（配置错误 fail fast） |
+| W8 | 随机包矩阵 ×40（DP/AP×读/写×全地址×0/0xFFFFFFFF/随机数）× idle 0/2/5 | decode(encode(x))==x 零误差 |
+| W9 | freq ∈ {100k, 1M, 10M} | 零误差（位速率透明） |
+| W10 | 随机位置插入 line reset ×3；ACK 码型混合序列 | 复位可恢复、后续包零误差；wait/fault/ack-invalid/ok 混合正确 |
+| W11 | JTAG→SWD 附着序列（TAP 复位 51/60 时钟 + 0xE79E）；裸魔数；附着序列与 reset/wait 穿插 | 序列识别为 swd.jtag_to_swd 事件且零 req-framing 误报；无前导高游程的裸魔数仍告警；后续包零误差 |
+| CA1 | std 数据帧字段往返 × baud {125k, 500k, 1M} | ID/RTR/DLC/数据/ACK 零误差（硬同步采样对位速率透明） |
+| CA2 | 扩展帧 29 位 ID（0x00000000 / 0x1FFFFFFF / 常规） | SRR/IDE/扩展 ID 重组正确 |
+| CA3 | 远程帧（RTR=1，DLC=8 无数据段） | remote 标注、data_bytes 恒空、CRC 照常校验 |
+| CA4 | 背靠背 3 帧（帧间隔仅 3 位） | 全部解出零误差 |
+| CA5 | 填充密集帧（ID 0x000、0x00/0xFF 数据）去填充；stuff_error 注入 | 去填充零误差；6 连同 → stuff 帧作废事件 + 下一帧重同步恢复 |
+| CA6 | crc_error / acked=False 注入 | crc（数值照常解出）/ no-ack 错误字段；不中断码流 |
+| CA7 | fdf 帧（r0 隐性）+ 后续正常帧 | can-fd 告警 + 跳过重同步；后续帧零误差；无误报 error-frame |
+| CA8 | 采集数据相中途截断；发端钟差 ±2%（drift_ppm=20000） | truncated 事件（ID 已解出）；硬同步吸收钟差零误差 |
+| CA9 | 反相探头（全波形取反 + invert=True） | 与基线解码一致 |
+| CA10 | 独立锚点：手写位流+长除 CRC+手写 ISO 填充（CRC 末 5 连同 → 定界符前填充位）；帧中段起采恢复 | 布局/填充/CRC 不依赖编码器自证；定界符前填充位正确消费；垃圾帧诚实标注、空闲边界后帧恢复 |
+| SD1 | 规范 §4.5 CRC7 三条示例位串（CMD0/CMD17/CMD17 响应，40 位保护域） | crc7 与规范公布值逐位一致（独立于编码器的锚点） |
+| SD2 | §4.5 示例整帧手工波形（不经 encode.py）CMD0/CMD17/R1 | 帧结构（start/tx/index/arg/CRC7/end）逐字段零误差 |
+| SD3 | 命令矩阵 ×20 索引（0..63 全代表）× 边界参数 | 命令 index/arg/crc_ok 往返零误差 |
+| SD4 | R1/R3/R4/R5/R6/R7 按前导命令上下文分类；RCA/flags 语义字段提取；无上下文形态降级（索引 63→r3） | rtype 序列正确；rca/flags 提取一致；R3/R4 crc_ok=None |
+| SD5 | R2 136 位载荷往返（120 位 CID/CSD 内容 + 边界全 1）+ crc_error 注入 | payload 逐位一致；crc_ok False + crc 错误字段；不中断 |
+| SD6 | 命令/响应 CRC 错注入 | crc_ok=False、errors=["crc"]、数值照常解出、后续帧零误差 |
+| SD7 | R3/R4 的 CRC 位为保留 `111111` | crc_ok=None 且零误报 |
+| SD8 | 采集尾截断；帧中段起采 | truncated 事件；一次 framing + 滑窗重锁，后续帧干净恢复 |
+| SD9 | 下降沿采样等价；通道配置错误（不存在/同通道/单通道） | 解码一致；构建期 ValueError（fail fast） |
+| SD10 | 随机对话矩阵 ×40 对（全响应类型 × 随机参数/payload）× NCR {2,4,8} | decode(encode(x))==x 零误差；事件全局时间有序 |
+| SD11 | freq ∈ {100k, 1M, 25M} × drift_ppm {0, 500} | 零误差（位速率/钟漂透明） |
+| SD12 | 空闲段穿插（30/12/44 时钟）+ 帧间 NCR=2 | 空闲不产生事件；顺序正确 |
 | E1 | 采集尾截断 | truncated 事件 + 前序完整 |
 | G1 | 图级：环/类型失配/缺输入/未知参数 | 构建期拒绝（异常消息含规则名） |
 
