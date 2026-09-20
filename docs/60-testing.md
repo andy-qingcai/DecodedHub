@@ -61,6 +61,18 @@
 | CA8 | 采集数据相中途截断；发端钟差 ±2%（drift_ppm=20000） | truncated 事件（ID 已解出）；硬同步吸收钟差零误差 |
 | CA9 | 反相探头（全波形取反 + invert=True） | 与基线解码一致 |
 | CA10 | 独立锚点：手写位流+长除 CRC+手写 ISO 填充（CRC 末 5 连同 → 定界符前填充位）；帧中段起采恢复 | 布局/填充/CRC 不依赖编码器自证；定界符前填充位正确消费；垃圾帧诚实标注、空闲边界后帧恢复 |
+| JT1 | 独立锚点：手写 TMS/TDI/TDO 位序列（5×TMS=1 复位 + 4 位 IR 扫描，时序对齐 Capture 期末沿装载），不经 encode.py | TAP 走表/装载时序/LSB 先行组装正确；reset 与 ir_scan 各一次且零误差 |
+| JT2 | Pause→Exit2→Shift 暂停续移；复位打断开放扫描 | 暂停分割的扫描合并为一个事件（位流完整）；被打断扫描静默丢弃、无告警 |
+| JT3 | IR/DR × 位长 {1,2,3,4,7,8,16,32} × 边界值矩阵；带/不带 TDO 通道 | tdi/tdo 逐位往返零误差；无 TDO 通道时 tdo=None 降级 |
+| JT4 | 3 次复位穿插扫描 | jtag.reset 每次 TLR 进入一次；复位后扫描零误差恢复 |
+| JT5 | TDO 通道缺席（3 通道采集） | tdo/tdo_bits=None；IR/DR 解码不受影响 |
+| JT6 | 采集尾移位中途截断 | jtag.warn truncated（已收位数入 label）；前序完整扫描不受影响 |
+| JT7 | 采集自扫描中段开始 | 首扫描误归属（诚实降级）；5×TMS=1 后解码状态收敛，后续扫描零误差（行为钉死） |
+| JT8 | 零位移扫描（Capture→Exit1）；背靠背扫描零空闲 | length=0 照常成事件；全部解出零误差 |
+| JT9 | 通道配置错误（不存在/TCK-TMS-TDI 或 TDO 共用通道） | 构建期 ValueError（fail fast） |
+| JT10 | 随机 TAP 操作矩阵 ×40（reset/idle/IR/DR 混合 × 随机位长/数据/TDO） | decode(encode(x))==x 零误差；TDO 通道存在时未指明扫描照实采到上拉 1 |
+| JT11 | freq ∈ {100k, 1M, 10M} | 零误差（TCK 速率透明） |
+| JT12 | 10 组背靠背扫描 + 复位，事件全局有序 | 事件按 (t_start, t_end) 有序；全部零误差 |
 | SD1 | 规范 §4.5 CRC7 三条示例位串（CMD0/CMD17/CMD17 响应，40 位保护域） | crc7 与规范公布值逐位一致（独立于编码器的锚点） |
 | SD2 | §4.5 示例整帧手工波形（不经 encode.py）CMD0/CMD17/R1 | 帧结构（start/tx/index/arg/CRC7/end）逐字段零误差 |
 | SD3 | 命令矩阵 ×20 索引（0..63 全代表）× 边界参数 | 命令 index/arg/crc_ok 往返零误差 |
