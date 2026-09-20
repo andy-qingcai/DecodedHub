@@ -32,7 +32,7 @@ def test_protocol_presentations_registered_on_import():
     列序 = 协议名字典序、fields 恒在尾（ADR-026：与插件发现/导入链解耦）。
     """
     protos = [p.protocol for p in ps.all_presentations()]
-    assert protos == sorted(["uart", "i2c", "spi", "uplink", "downlink", "i3c", "avsbus", "swd", "can", "jtag", "sdio", "i2s"]) + ["fields"]
+    assert protos == sorted(["uart", "i2c", "spi", "uplink", "downlink", "i3c", "avsbus", "swd", "can", "emmc", "jtag", "sdio", "i2s"]) + ["fields"]
     for kind, proto in [("uart.frame", "uart"), ("uart.warn", "uart"),
                         ("i2c.transfer", "i2c"), ("i2c.addr", "i2c"),
                         ("spi.word", "spi"), ("uplink.frame", "uplink"),
@@ -65,7 +65,7 @@ def test_markdown_registered_and_fallback():
 
 def test_csv_header_union_matches_current_order():
     """并集列序 = 协议名字典序（fields 三列恒在尾，ADR-026）：avsbus → can →
-    downlink → i2c → i2s → i3c → jtag → sdio → spi → swd → uart → uplink，族内同名列先到先得去重。"""
+    downlink → emmc → i2c → i2s → i3c → jtag → sdio → spi → swd → uart → uplink，族内同名列先到先得去重。"""
     cols = _csv_union_columns()
     assert cols == [
         # avsbus
@@ -75,6 +75,9 @@ def test_csv_header_union_matches_current_order():
         "identifier", "remote", "dlc", "brs", "acked", "data_hex",
         # downlink（value_or_address 列名与 uart/i2c 共用，在此首现）
         "value_or_address", "fc_hz", "slot", "frame", "confidence",
+        # emmc
+        "cmd_index", "arg", "resp_word", "bus_width", "blk_bytes", "blk_hex",
+        "wr_status",
         # i2c
         "read", "data_bytes", "acks",
         # i2s（word_bits 与 spi 共用，在此首现）
@@ -83,9 +86,8 @@ def test_csv_header_union_matches_current_order():
         "mode", "parity", "t_bits", "ccc", "ccc_name", "pid", "bcr", "dcr",
         # jtag
         "jtag_reg", "shift_len", "tdi_val", "tdo_val", "tdi_bits", "tdo_bits",
-        # sdio
-        "cmd_index", "argument", "resp_type", "rca", "flags", "crc_ok",
-        "payload_hex",
+        # sdio（cmd_index 与 emmc 共用，归先注册的 emmc；argument 在此首现）
+        "argument", "resp_type", "rca", "flags", "crc_ok", "payload_hex",
         # spi
         "mosi", "miso",
         # swd
@@ -140,7 +142,8 @@ def test_all_preview_kinds_union_contains_downlink():
     # 并集序 = 协议名字典序（ADR-026），fields.split 恒在尾
     assert kinds[:-1] == ("avsbus.frame", "avsbus.warn", "avsbus.resync",
                           "can.frame",
-                          "downlink.packet", "i2c.transfer", "i2c.addr",
+                          "downlink.packet", "emmc.cmd", "emmc.resp", "emmc.data",
+                          "i2c.transfer", "i2c.addr",
                           "i2s.word",
                           "i3c.transfer", "i3c.addr", "i3c.ccc", "i3c.daa",
                           "jtag.reset", "jtag.ir_scan", "jtag.dr_scan",
