@@ -19,11 +19,13 @@ register_presentation(Presentation(
     kind_cn={"can.frame": "CAN", "can.warn": "CAN!"},
     detail_fn=lambda ev: ev.label,
     event_fields=("fmt", "identifier", "remote", "dlc", "data_bytes",
-                  "acked", "crc_ok"),
+                  "acked", "crc_ok", "fd", "brs", "esi"),
     csv_columns=(
         ("identifier", lambda ev: f"0x{ev.identifier:X}" if _is_frame(ev) else ""),
         ("remote", lambda ev: ("RTR" if ev.remote else "DATA") if _is_frame(ev) else ""),
         ("dlc", lambda ev: ev.dlc if _is_frame(ev) else ""),
+        ("brs", lambda ev: ("BRS" if ev.brs else "FD" if ev.fd else "")
+         if _is_frame(ev) else ""),
         ("acked", lambda ev: ("ACK" if ev.acked else "-") if _is_frame(ev) else ""),
         ("data_hex", lambda ev: _hex_bytes(ev) if _is_frame(ev) else ""),
     ),

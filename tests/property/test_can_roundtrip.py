@@ -70,13 +70,53 @@ def test_ca_mixed_error_injections_never_stop_the_stream():
         {"id": 0x2A3, "dlc": 4, "data": [0x00, 0x00, 0x00, 0x00], "stuff_error": True},
         {"id": 0x20, "dlc": 1, "data": [0xFF], "crc_error": True},
         {"id": 0x30, "dlc": 1, "data": [0x55], "acked": False},
-        {"id": 0x40, "dlc": 3, "data": [1, 2, 3], "fdf": True},
+        {"id": 0x40, "fdf": True, "brs": True, "dlc": 9,
+         "data": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]},
         {"id": 0x50, "dlc": 1, "data": [0xAA]},
     ]
-    events = run_can(encode_can(pkts))
+    events = run_can(encode_can(pkts, data_baud=2e6))
     frs = frames(events)
-    assert [f.identifier for f in frs] == [0x2A3, 0x20, 0x30, 0x50]
+    assert [f.identifier for f in frs] == [0x2A3, 0x20, 0x30, 0x40, 0x50]
     assert "stuff" in frs[0].errors and "crc" in frs[1].errors
     assert "no-ack" in frs[2].errors
-    assert not frs[3].errors and frs[3].data_bytes == [0xAA]
-    assert any(e.kind == "can.warn" and e.errors == ["can-fd"] for e in events)
+    assert not frs[3].errors and frs[3].fd and frs[3].data_bytes[0] == 1
+    assert not frs[4].errors
+    assert all(e.kind == "can.frame" for e in events)   # FD 不再产生告警事件
+
+
+# ---- CAN FD 随机矩阵（矩阵 CF 随机轴，docs/60-testing.md）----------------
+
+def _random_fd_frames(rng: random.Random, n: int) -> list[dict]:
+    out = []
+    for _ in range(n):
+        ext = rng.random() < 0.4
+        dlc = rng.choice([0, 1, 4, 8, 9, 10, 11, 12, 13, 14, 15])
+        plen = {9: 12, 10: 16, 11: 20, 12: 24, 13: 32, 14: 48, 15: 64}.get(dlc, dlc)
+        data = [rng.choice([0x00, 0xFF, rng.getrandbits(8), rng.getrandbits(8)])
+                for _ in range(plen)]
+        ident = rng.choice([0x000, 0x7FF if not ext else 0x1FFFFFFF,
+                            rng.getrandbits(29 if ext else 11)])
+        out.append({"id": ident, "ext": ext, "fdf": True,
+                    "brs": rng.random() < 0.6, "esi": rng.random() < 0.2,
+                    "dlc": dlc, "data": data})
+    return out
+
+
+def test_cf_random_fd_matrix_roundtrip():
+    """decode(encode(x)) == x：FD std/ext × BRS/ESI × DLC 0–15（含 CRC17/21
+    两侧）× 填充密集数据 × idle 0/1/5 × 钟差 ±2% × 仲裁/数据速率 4 倍差。"""
+    for seed, drift, idle in ((7, 0, 0), (8, 20000, 1), (9, -15000, 5)):
+        rng = random.Random(seed)
+        pkts = _random_fd_frames(rng, 12)
+        wave = encode_can(pkts, baud=500e3, data_baud=2e6,
+                          idle_bits=idle, drift_ppm=drift)
+        evs = run_can(wave, baud=500e3, data_baud=2e6)
+        frs = frames(evs)
+        assert len(frs) == len(pkts)
+        for f, p in zip(frs, pkts):
+            assert (f.fmt, f.identifier, f.fd, f.brs, f.esi, f.dlc) == \
+                (("ext" if p["ext"] else "std"), p["id"], True,
+                 p["brs"], p["esi"], p["dlc"])
+            assert f.data_bytes == p["data"]
+            assert f.acked and f.crc_ok and not f.errors
+        assert all(e.kind != "can.warn" for e in evs)

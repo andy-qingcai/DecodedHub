@@ -13,6 +13,7 @@ register_binding(ProtocolBinding(
         "rx": frozenset({"rx", "can", "can_h", "canh", "can_l", "canl",
                          "can_rx", "can_bit", "bit"}),
     },
-    hint="CAN 2.0A/2.0B 单线位流（CAN_H/CAN_L/CAN_RX 任一探头）：隐→显沿硬同步"
-         "逐位采样，标准/扩展 ID、远程帧、位填充去填充、CRC-15；CAN FD 告警跳过",
+    hint="CAN 2.0A/2.0B + CAN FD 单线位流（CAN_H/CAN_L/CAN_RX 任一探头）：隐→显沿"
+         "硬同步逐位采样，标准/扩展 ID、远程帧、位填充去填充、CRC-15；FD 含 BRS"
+         "双速率、SBC、CRC-17/21",
 ))
