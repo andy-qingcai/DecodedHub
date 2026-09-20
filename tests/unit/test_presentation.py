@@ -72,7 +72,7 @@ def test_csv_header_union_matches_current_order():
         "command", "cmd_data_type", "select", "cmd_data", "slave_ack",
         "status_resp", "crc", "raw_mdata", "raw_sdata",
         # can
-        "identifier", "remote", "dlc", "acked", "data_hex",
+        "identifier", "remote", "dlc", "brs", "acked", "data_hex",
         # downlink（value_or_address 列名与 uart/i2c 共用，在此首现）
         "value_or_address", "fc_hz", "slot", "frame", "confidence",
         # i2c
