@@ -2,19 +2,16 @@
 
 ## Unreleased
 
-<<<<<<< HEAD
 - Add passive Ethernet 10BASE-T decoding from the TD+/TD- digital differential
   pair: Manchester clock recovery, envelope/SFD framing, EtherType/LLC and
   single VLAN tag parsing, CRC-32 FCS validation with runt/giant/alignment
   error fields, payload extraction hook, and a synthesis encoder with IFG,
   preamble, jitter/drift and FCS/runt/alignment fault injection.
-=======
 - Add passive ARINC 429 decoding (`protocols/a429`): differential bipolar RZ
   three-state from an a_pos/a_neg digital pair, self-clocking pulse sampling,
   gap-delimited 32-bit words (no sync word), auto 100k/12.5k speed arbitration
   with mixed-speed warning, octal label with MSB-first wire order, odd parity,
   and gap/parity/truncation reported as event error fields.
->>>>>>> feat/arinc429-decoder
 - Add the decoder authoring guide (docs/44): per-file contracts, copyable
   templates, load-chain semantics, test/registration requirements, and a PR
   checklist for the folder-as-plugin workflow (ADR-026).
