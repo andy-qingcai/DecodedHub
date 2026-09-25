@@ -120,6 +120,76 @@
 | EM14 | 混合 R2+读写+多块写+R1b 序列 × freq 矩阵 | 寄存器/块字节/忙时长零误差；无告警 |
 | EM15 | 逐帧独立 CRC 注入混合码流 | 错误字段诚实标注、数值全解出、解码不中断 |
 | EM16 | 同一序列 1/4/8 位解出语义一致 | 帧/块/状态跨宽度一致 |
+| O1 | CRC-8 Dallas 锚点（"123456789"→0xA1；Maxim AN27 例 02 1C B8 01 00 00 00→0xA2；独立长除交叉验证） | 双文献锚点成立；随机位流两实现一致 |
+| O2 | 通道配置错误（不存在/空采集）、非法 payload 项 | 构建期 ValueError（fail fast）；空闲线零事件 |
+| O3 | 毛刺低脉冲（<min_low_s）穿插 | 忽略不计槽，解码零影响 |
+| O4 | 两段事务拼接大空闲（>gap_s） | 各自解出；无字节粘连 |
+| O5 | 复位打断半字节 | 半字节静默丢弃；无半截事件 |
+| O6 | 采集尾半字节 / ROM 位流中途截断 | truncated 事件；前序完整字节保留 |
+| O7 | PARAMS doc 完备 | 全参数带 doc（能力目录派生） |
+| O8 | reset+Match ROM+随机数据 ×标准/overdrive | 字节/ROM/family/serial 零误差；事件全局有序 |
+| O9 | reset=False 无复位流 | 无复位事件；字节照常解出 |
+| O10 | 边界字节 0x00/0xFF/0x55/0xAA 单字节事务 | 零误差 |
+| O11 | Read ROM：0x33 + 从机 8 字节 | byte direction=read、ROM 零误差、无 crc |
+| O12 | Search ROM：0xF0 + 192 位三元组流 | direction=search、bits=192、逐 3 位恢复 ROM 零误差、三元组自洽 |
+| O13 | presence=False 注入 | no_presence 错误字段；后续字节照常解出（不中断） |
+| O14 | ROM CRC 位注入 | crc 错误字段、family/serial 照常解出、后续字节不受影响 |
+| O15 | jitter ≤0.05 UI / drift ≤2000ppm ×标准/overdrive 扫描 | 容差内零误差 |
+| O16 | 模拟路径（analogify 1MHz + slicer） | 零误差（摆率+噪声） |
+| L1 | baud 矩阵 {9600, 10400, 19200, 115200} 往返 | id/data/PID/checksum 零误差、零告警 |
+| L2 | checksum 三模式 classic/enhanced/auto × 诊断/非诊断 ID | enhanced 字段与校验判定一致；auto：0x3C/0x3D→classic、其余 enhanced |
+| L3 | 数据长 1–8 全覆盖（0x00/0x55/0xAA/0xFF 边界字节） | data/checksum 零误差；label 十六进制完整 |
+| L4 | 诊断帧 0x3C/0x3D（PID 锚定 0x3C/0x7D）auto 模式 | classic 校验判定、零误差 |
+| L5 | 随机矩阵 ×40（随机 ID/长度/字节 × baud × idle 0/2/5，固定种子） | decode(encode(x))==x 零误差；事件全局时间有序；to_dict 过 schema |
+| L6 | 抖动/漂移扫描 jitter {0.05,0.15} × drift {0,±20000}ppm | 逐字节重锚吸收恒定钟差，零误差 |
+| L7 | parity_error 注入（PID 校验位翻转） | parity 错误字段、id/data 照常解出、码流不断 |
+| L8 | checksum_error 注入（校验和字节取反） | checksum 错误字段、数值照常解出 |
+| L9 | 短 break（8 位 < 阈值）单帧与三帧插入 | 不识别为帧头（无 break/frame 事件）；前后好帧零误差恢复 |
+| L10 | 混合序列 [好帧, parity 坏帧, checksum 坏帧, 好帧] | 坏帧错误字段化、前后帧零误差、break 事件逐帧对齐 |
+| L11 | 模拟路径（analogify + slicer，9600 baud） | 零误差 |
+| L12 | 反相线（编码 invert，解码未声明/声明） | 未声明诚实拒绝；声明后零误差 |
+| M1 | CL22 读/写 × PHY/REG 边界 0x00/0x1F × data 边界 0x0000/0xFFFF/0x55AA × preamble {4,32,64} × idle {0,3}；无 preamble（min_preamble_bits=0）背靠背 | 字段（op/地址/data/preamble_len/ta）逐项零误差；帧间空闲并入下一帧 preamble 游程精确计数 |
+| M2 | CL45 address+read / address+write / postread 序列 × read_values 按序展开 × preamble {0,32} | address 与数据帧各自成事件（op 区分）；PRTAD/DEVAD/data/ta 零误差 |
+| M3 | 随机事务矩阵 ×40（读/写 × 随机地址/数据含边界值）× freq {100k,1M,10M} | decode(encode(x))==x 零误差（位速率透明） |
+| M4 | jitter_ui {0.05,0.1,0.2} 扫描 | 容差内零误差 |
+| M5 | ST 位损坏（强制 c22 单例 + 随机属性矩阵）、OP 非法注入、写帧 TA 损坏 | st/op/ta 错误事件化；损坏帧本身不解出；好帧按序零误差恢复 |
+| M6 | 采集尾截断（DATA/ADDR/ST 相） | transfer+truncated（data=None）/ warn+truncated |
+| M7 | 通道配置错误（不存在/同通道/单通道） | 构建期 ValueError（fail fast） |
+| M8 | 独立锚点：手工逐沿构造 CL22 读帧（不经 encode.py） | 帧布局/MSB 先行/读 TA Z 跳过语义不依赖编码器自证 |
+| M9 | auto 模式 ST 损坏误路由；强制 clause 拒绝异 clause 码流 | 误路由为等长 c45 帧一次、下一帧 preamble 重锚（行为钉死）；异 clause 码流全部 st 告警、零干净 transfer |
+| M10 | 无 preamble 背靠背（min_preamble_bits=0）；短 preamble 低于阈值 | 零误差 / 诚实不解出该帧 |
+| M11 | 事件全局有序；to_dict() schema 校验；能力目录派生 | 排序成立；schema 通过；protocol_catalog 派生 roles/params/needs/hint |
+| WS1 | 时序两档（800kHz 0.35/0.7/1.25µs、400kHz 族 1.25/2.5/3.75µs）× grb/rgb × 24/32 位全交叉 | 像素 r/g/b/w 与 value 零误差；恰一次 reset |
+| WS2 | 像素数 1–8 × 边界色 0x000000/0xFFFFFF/0x55AA55 | 像素值与 index 连续零误差 |
+| WS3 | 随机像素 ×24 组（固定种子，时序/字节序/位宽/数量全随机，含边界色） | decode(encode(x))==x 零误差、零告警 |
+| WS4 | reset 分隔双链拼接 | reset 恰 2 次（链间+链尾）；链内 index 归零；像素不断流 |
+| WS5 | 无锁存链尾（reset=False）；采集尾像素组中段截断 | 无 reset 事件；truncated 事件 + 前序像素完整 |
+| WS6 | jitter_s 把 0 位高宽推入死区（+200ns 越阈值对照） | ambiguous_bit 字段、数值照常解出/按阈值如实误判；解码不中断 |
+| WS7 | 模拟路径：analogify（50MHz 干净 / 10MHz 劣化 / 25MHz+摆率）→ SlicerNode → 解码 | 与数字路径像素一致；干净档零误报，劣化档错误 ⊆ {ambiguous_bit} |
+| WS8（unit） | 手写逐沿锚点波形（不经 encode.py）：GRB 单像素/rgb 重映射/GRBW 32 位 | 字节序/MSB 位序/W 通道不依赖编码器自证 |
+| WS9（unit） | 配置错误（通道不存在/非法位宽/非法 order/jitter 越界/位周期矛盾） | 构建期 ValueError（fail fast） |
+| WS10 | 双链事件全局有序；to_dict() schema 校验 | t_start 有序；kind/字段/错误码全部通过发布契约 |
+| USB1 | fs token 矩阵（IN/OUT/SETUP × addr 边界 0x00/0x7F × endp 0/15） | kind/pid/addr/endp 零误差、crc5 成立 |
+| USB2 | ls 全类型往返（J=D− 高）；ls 波形按 fs（及反向）解码 | 字段零误差；速率错配诚实解出空集（标称 0.5–2× 界定） |
+| USB3 | data 长度 0/8/64/1023 × DATA0/1/2/MDATA × 全 0x00/0xFF 载荷 | 字节零误差、crc16 成立、无告警 |
+| USB4 | SOF 帧号 0/1/2047 | frame 零误差、crc5 成立 |
+| USB5 | 随机混合矩阵 ×40（全包型 × 0x00/0xFF 边界字节）× idle 0/2/5 × drift ±2% | decode(encode(x))==x 零误差；事件全局有序；无告警 |
+| USB6 | stuff_error 注入（0x7F 载荷：首个填充位后随 1） | bitstuff 字段；违规位保留 → 载荷原样恢复且 CRC 仍成立；前后包零误差 |
+| USB7 | corrupt_crc = crc5 / crc16 注入 | crc5/crc16 字段、字段/字节照常解出、其余包不受影响 |
+| USB8 | PID 反码损坏（pid_error） | pid 字段、按 nibble 照常分类、后续包正常 |
+| USB9 | no_eop 注入（NAK 末位 K 缺 SE0） | no_eop 字段；冒犯沿不消费，后续包零误差恢复 |
+| USB10 | 采集尾截断（token 域中段 / data 负载中段） | truncated 事件（token 为 warn；data 残包保留完整字节、crc_ok=False） |
+| USB11 | 模拟路径（analogify ×2 + SlicerNode，16× 过采样） | 零误差 |
+| SE1 | tick 档 {1.5µs, 3µs, 10µs} × 随机帧 × 边界数据 | decode(encode(x))==x 零误差、零告警（tick 速率透明） |
+| SE2 | 数据边界 0x000000/0xFFFFFF/0x555555/0xAAAAAA × status 0–15 全扫 | status/data 零误差 |
+| SE3 | 随机帧 ×40（固定种子，边界混入） | 零误差；事件全局时间有序 |
+| SE4 | jitter_ticks {0.05, 0.15} × drift_ppm {0, 500, 5000} | sync 逐帧校准吸收钟差，零误差 |
+| SE5 | pause 有/无 × require_pause 有/无 | pause 字段正确；无 pause+要求 → 每帧 no_pause 字段、数值照常解出 |
+| SE6 | 间隔改 30 tick 注入 | invalid_nibble 帧作废（sent.warn）；后续帧重同步零误差恢复 |
+| SE7 | crc_error 注入 | crc 字段+crc_ok=False、status/data 照常解出；不中断码流 |
+| SE8 | 背靠背 + pause 有无交替 | 全部解出零误差；pause 归属逐帧正确 |
+| SE9 | 模拟路径（analogify+Slicer，5MHz/摆率/噪声） | 零误差（切割保留下降沿） |
+| SE10 | 采集尾截断（第 2 帧数据段中途） | truncated 告警；前序帧完整；已解出 nibble 照常发出 |
 | E1 | 采集尾截断 | truncated 事件 + 前序完整 |
 | G1 | 图级：环/类型失配/缺输入/未知参数 | 构建期拒绝（异常消息含规则名） |
 

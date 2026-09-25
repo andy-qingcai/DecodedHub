@@ -139,7 +139,7 @@ export_events(format="csv", source="scope")   # out/<capture_id>/events.csv（�
 ## 支持矩阵（v1）
 
 - **格式（10）**：kingst_csv / kingst_bin / kingst_kvdat · mho98_csv / mho98_npz（含扩频突发采集）· mcu_adc_csv / mcu_adc_bin · saleae_csv（数字）· sigrok_sr（`.sr` 会话）· generic_csv（模拟兜底）
-- **协议（7）**：UART（auto-baud、5–9 位、奇偶、1/1.5/2 停止、反相）· I2C（7/10-bit、重复起始、时钟拉伸容忍）· SPI（四模式、CS 帧化、1–32 位词、单向数据线降级）· I3C（Basic SDR、CCC/DAA、legacy I2C）· AVSBus（32-clock controller/target 子帧、CRC-3）· **上行 DSSS + 下行 DBPSK**（模拟直达：PN 相关解扩、码片速率自动估计、纯噪声诚实拒绝；下行以上行帧为锚做偏移解析——**跨节点扇入 + 跨源图注入**的示范；协议形状参数全量可配，ADR-010/011）
+- **协议（19）**：UART（auto-baud、5–9 位、奇偶、1/1.5/2 停止、反相）· I2C（7/10-bit、重复起始、时钟拉伸容忍）· SPI（四模式、CS 帧化、1–32 位词、单向数据线降级）· I3C（Basic SDR、CCC/DAA、legacy I2C）· AVSBus（32-clock controller/target 子帧、CRC-3）· CAN 2.0A/2.0B + CAN FD（双位速率、SBC、CRC-17/21）· SWD（ARM 两线调试；JTAG→SWD 切换序列识别）· JTAG（IEEE 1149.1 TAP、IR/DR 扫描）· SD/SDIO（命令/响应、CRC7）· eMMC（命令/数据块/忙检测）· I2S（标准/LJ/RJ 音频槽）· **1-Wire**（时隙协议、复位/presence、ROM ID 恢复 + CRC-8 Dallas、Overdrive）· **LIN 2.x/1.x**（break/sync/PID 奇偶、classic/enhanced/auto 校验和、坏帧按 break 重同步）· **MDIO**（IEEE 802.3 Clause 22/45、MDC 上升沿采样、preamble 容忍、ST 位 auto/强制）· **SENT**（SAE J2716 单线汽车传感器：边沿间隔 nibble 编码、sync 56 tick 实测校准吸收钟差、CRC-4（初值 0101/最终取反）校验、可选 pause pulse、invalid_nibble/crc/no_pause 错误事件化与重同步恢复）· **WS2812/SK6812**（高脉宽判位、GRB/GRBW 24/32 位、判决死区诚实标注、切片路径）· **USB 1.1 LS/FS**（差分 NRZI 去填充、token/SOF/data/handshake、CRC5/CRC16、错误事件化恢复）· **上行 DSSS + 下行 DBPSK**（模拟直达：PN 相关解扩、码片速率自动估计、纯噪声诚实拒绝；下行以上行帧为锚做偏移解析——**跨节点扇入 + 跨源图注入**的示范；协议形状参数全量可配，ADR-010/011）
 - **图表**：数字时序图（帧着色+编号）、模拟波形+阈值叠加图
 
 能力清单不是手工常量：`list_capabilities`、CLI 和 MCP 参数约束都从适配器、
@@ -172,4 +172,4 @@ src/decodehub/
 
 ## 已知边界（ADR-007）
 
-Saleae `.sal`/二进制、CAN/1-Wire、甘特/统计图延后；I3C 当前仅被动 Basic SDR（不解析 HDR 电气所有权）；裸 u16 bin 无魔数需显式 `format`；单会话/进程（stdio 语义）。
+Saleae `.sal`/二进制、甘特/统计图延后；I3C 当前仅被动 Basic SDR（不解析 HDR 电气所有权）；SENT 仅快通道（慢通道/边沿_COM 待扩展）；裸 u16 bin 无魔数需显式 `format`；单会话/进程（stdio 语义）。
