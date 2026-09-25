@@ -32,7 +32,7 @@ def test_protocol_presentations_registered_on_import():
     列序 = 协议名字典序、fields 恒在尾（ADR-026：与插件发现/导入链解耦）。
     """
     protos = [p.protocol for p in ps.all_presentations()]
-    assert protos == sorted(["uart", "i2c", "spi", "uplink", "downlink", "i3c", "avsbus", "swd", "can", "emmc", "jtag", "sdio", "i2s", "onewire"]) + ["fields"]
+    assert protos == sorted(["uart", "i2c", "spi", "uplink", "downlink", "i3c", "avsbus", "swd", "can", "emmc", "jtag", "sdio", "i2s", "lin", "onewire"]) + ["fields"]
     for kind, proto in [("uart.frame", "uart"), ("uart.warn", "uart"),
                         ("i2c.transfer", "i2c"), ("i2c.addr", "i2c"),
                         ("spi.word", "spi"), ("uplink.frame", "uplink"),
@@ -65,7 +65,7 @@ def test_markdown_registered_and_fallback():
 
 def test_csv_header_union_matches_current_order():
     """并集列序 = 协议名字典序（fields 三列恒在尾，ADR-026）：avsbus → can →
-    downlink → emmc → i2c → i2s → i3c → jtag → onewire → sdio → spi → swd → uart → uplink，族内同名列先到先得去重。"""
+    downlink → emmc → i2c → i2s → i3c → jtag → lin → onewire → sdio → spi → swd → uart → uplink，族内同名列先到先得去重。"""
     cols = _csv_union_columns()
     assert cols == [
         # avsbus
@@ -86,6 +86,8 @@ def test_csv_header_union_matches_current_order():
         "mode", "parity", "t_bits", "ccc", "ccc_name", "pid", "bcr", "dcr",
         # jtag
         "jtag_reg", "shift_len", "tdi_val", "tdo_val", "tdi_bits", "tdo_bits",
+        # lin（专有列 lin_ 前缀保证并集唯一）
+        "lin_id", "lin_pid", "lin_parity", "lin_data", "lin_enhanced",
         # onewire
         "onewire_dir", "onewire_value", "onewire_rom", "onewire_presence",
         # sdio（cmd_index 与 emmc 共用，归先注册的 emmc；argument 在此首现）
@@ -149,6 +151,7 @@ def test_all_preview_kinds_union_contains_downlink():
                           "i2s.word",
                           "i3c.transfer", "i3c.addr", "i3c.ccc", "i3c.daa",
                           "jtag.reset", "jtag.ir_scan", "jtag.dr_scan",
+                          "lin.frame",
                           "onewire.reset", "onewire.byte", "onewire.rom",
                           "sdio.command", "sdio.response",
                           "spi.transfer", "spi.word",
