@@ -34,8 +34,8 @@ def test_protocol_presentations_registered_on_import():
     protos = [p.protocol for p in ps.all_presentations()]
     assert protos == sorted(["uart", "i2c", "spi", "uplink", "downlink", "i3c",
                              "a429", "avsbus", "swd", "can", "emmc", "ethernet",
-                             "jtag", "lin", "mdio", "onewire", "sdio", "i2s",
-                             "usb11", "ws2812"]) + ["fields"]
+                             "ipv4", "jtag", "lin", "mdio", "onewire", "sdio",
+                             "i2s", "tcp", "udp", "usb11", "ws2812"]) + ["fields"]
     for kind, proto in [("uart.frame", "uart"), ("uart.warn", "uart"),
                         ("i2c.transfer", "i2c"), ("i2c.addr", "i2c"),
                         ("spi.word", "spi"), ("uplink.frame", "uplink"),
@@ -93,6 +93,9 @@ def test_csv_header_union_matches_current_order():
         "channel", "value", "word_bits", "slot_bits",
         # i3c
         "mode", "parity", "t_bits", "ccc", "ccc_name", "pid", "bcr", "dcr",
+        # ipv4（ip_ 前缀，全并集独特）
+        "ip_version", "ip_src", "ip_dst", "ip_proto", "ip_ttl", "ip_id",
+        "ip_len", "ip_frag", "ip_data_hex",
         # jtag
         "jtag_reg", "shift_len", "tdi_val", "tdo_val", "tdi_bits", "tdo_bits",
         # lin（专有列 lin_ 前缀保证并集唯一）
@@ -108,6 +111,11 @@ def test_csv_header_union_matches_current_order():
         "mosi", "miso",
         # swd
         "apndp", "rnw", "addr", "ack", "data",
+        # tcp（tcp_ 前缀，全并集独特）
+        "tcp_endpoints", "tcp_sport", "tcp_dport", "tcp_seq", "tcp_ackn",
+        "tcp_flags", "tcp_win", "tcp_data_hex",
+        # udp（udp_ 前缀，全并集独特）
+        "udp_sport", "udp_dport", "udp_len", "udp_csum", "udp_data_hex",
         # uplink
         "pream_ok",
         # usb11（usb_ 前缀，全并集独特）
@@ -169,6 +177,7 @@ def test_all_preview_kinds_union_contains_downlink():
                           "i2c.transfer", "i2c.addr",
                           "i2s.word",
                           "i3c.transfer", "i3c.addr", "i3c.ccc", "i3c.daa",
+                          "ipv4.packet",
                           "jtag.reset", "jtag.ir_scan", "jtag.dr_scan",
                           "lin.frame",
                           "mdio.transfer",
@@ -176,7 +185,9 @@ def test_all_preview_kinds_union_contains_downlink():
                           "sdio.command", "sdio.response",
                           "spi.transfer", "spi.word",
                           "swd.transfer", "swd.reset",
+                          "tcp.segment", "tcp.flow",
                           "uart.frame",
+                          "udp.datagram",
                           "uplink.frame",
                           "usb11.token", "usb11.sof", "usb11.data",
                           "usb11.handshake",
