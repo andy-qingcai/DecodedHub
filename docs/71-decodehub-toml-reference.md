@@ -263,13 +263,36 @@ params = { threshold = 1.65, hysteresis = 0.3, baud = 9600 } # ③ 切片参数 
 `downlink` 是唯一的扇入协议：它的 params 里要用 `uplink_source = "<源别名>"`
 指明锚（上行）源，程序会自动把上行解码子图克隆进下行锁的图里。
 
+**分层链协议（ADR-027）**：声明了 `upstream` 的协议（纯事件消费者，如将来的
+`ipv4`/`smbus`）消费上游协议的事件流，没有通道角色。**上游锁必须同源且先
+声明**（清单顺序即应用顺序，声明期即校验链序）；同源多把上游锁时用
+`{上游协议}_source` 指定实例（唯一时可省，命中后自动物化进 params）：
+
+```toml
+[[runs.main.decode.locks]]
+source = "la"
+protocol = "ethernet"                  # 底层：先锁
+params = { tdp = "TD+", tdm = "TD-" }
+
+[[runs.main.decode.locks]]
+source = "la"
+protocol = "ipv4"                      # 链式：消费 ethernet.frame 事件
+# params 缺省 = 同源唯一的 ethernet 锁；多把时写 ethernet_source = "la|ethernet1"
+```
+
+各层报告独立存在（`la|ethernet`、`la|ipv4`……），链式节点只消费匹配自己的
+上游事件 kind，其余丢弃。重锁上游后下游链在下次解码时自动重克隆上游子图
+（不静默过期，ADR-027）；增量运行时上游参数变化连带重算下游 sink。
+
 #### 声明期校验（写错立刻报，不会跑一半才炸）
 
 - 未知字段（含拼写错误）→ 报错并列出可用字段；
 - 缺 `protocol` → 报错；
 - `name` 含 `|` → 报错；
 - 同源同名锁（含"都没起名导致都缺省成协议名"）→ 报"协议锁声明冲突"；
-- 引用了 `sources` 里不存在的源别名 → 运行前报错。
+- 引用了 `sources` 里不存在的源别名 → 运行前报错；
+- 分层链锁的上游未定位 / 未先声明 → 报"分层链锁声明无效"（链序错误，
+  ADR-027）。
 
 不写 `locks` 不报错（只采集不解码是合法的），但通常不是你想要的。
 
@@ -549,6 +572,7 @@ decodehub diff A/decoded.json B/decoded.json --out diff.md
 | `需要 profile ... 或 [runs.X.decode]` | 两个都没写 | 补一个 |
 | `协议锁声明冲突` | 同源同实例名的锁（常见：两把锁都没写 `name`，缺省撞成同名协议名） | 给每把锁起不同的 `name` |
 | `管线名声明冲突` | 管线名与锁实例名同名 | 改管线名 |
+| `分层链锁声明无效`（链序错误/上游未定位） | 声明了 `upstream` 的协议：上游锁不同源、未声明或未先声明（ADR-027） | 先写上游锁，再写链式锁；同源多把上游锁时在 params 里写 `{上游}_source` |
 | `实例名不能含 '|'` | name 用了保留分隔符 | 换字符 |
 | `采集文件未命中` | 路径写错 / glob 没命中 / 相对基准搞错 | 路径相对 toml 所在目录；先 `ls` 验证 glob |
 | `批量采集数量不一致` | 两个 glob 命中数不同且都 >1 | 数量对齐，或拆 run / 用 `--capture` |

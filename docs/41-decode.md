@@ -27,6 +27,20 @@
 
 角色名（`rx/scl/sda/...`）在**图模板构建期**（应用层）就被解析为具体通道名写入节点参数——图内不存在运行期名字查找，保证图的纯函数性与可序列化。
 
+### 图形状（`build_lock_graph` 五形态，ADR-014/027）
+
+| graph_kind | 图模板 | 绑定声明 | 参考协议 |
+|---|---|---|---|
+| `digital` | `pick → 解码节点` | 缺省（数字源） | uart/i2c/spi… |
+| `sliced` | `apick → slicer → 解码节点` | 缺省（模拟源） | uart/i2c…（模拟源） |
+| `analog_direct` | `apick → [预条件] → 解码节点` | `analog_direct`（+`precond_node_type`） | uplink |
+| `fan_in` | 克隆锚协议子图 + 本源 `apick` → 解码节点(`in`, `sync`) | `requires_sync` | downlink |
+| `chained` | 克隆**上游锁整图**，其汇 `events` 直连本协议解码节点(`in: events`) | `upstream` | 分层链：ethernet→ipv4、i2c→smbus（ADR-027） |
+
+链式协议是**纯事件消费者**（无自有通道角色，只消费匹配自己的上游事件 kind）；
+上游必须同源先锁，锁定编排/新鲜度（上游重锁自动重克隆下游子图）/序列化语义
+见 ADR-027。任意 events→events 协议都可链——机制不写死协议名。
+
 ## 2. 事件模型（发布语言）
 
 基座（`DecodedEvent`/`DecodeReport`）在 `decode/events.py`；各协议事件类型随协议目录就地定义（`protocols/<p>/events.py`，ADR-026），旧导入路径 `decode.events.<X>Event` 经惰性转发保持可用。
