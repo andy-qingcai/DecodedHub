@@ -119,6 +119,7 @@ def _parse(s: float, e: float, data: bytes) -> Ipv4Event:
         want = ev.total_len - hlen
         if ev.total_len < hlen:
             errors.append("length")      # 声明总长小于头长
+            ev.payload = list(avail)     # 实收字节照常携带
         elif want > len(avail):
             errors.append("truncated")   # total_len 越出实收：截断
             ev.payload = list(avail)
