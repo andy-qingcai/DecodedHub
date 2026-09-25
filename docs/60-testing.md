@@ -138,6 +138,9 @@
 | TC1–TC5 | tcp 字节层往返：随机矩阵 ×3 种子（端口 0/1/65535 × seq/ack u32 边界 × 8 项标志位集全随机 × window/urgent × options 0–12B × 随机负载）；标志可读串⇄位集互转；checksum_error 与伪头地址错位负样本；<20B/坏 data_offset；tcp.flow 聚合（方向四元组/字节数/SYN→FIN/seq 回退重传=1）且 flows=False 可关 | 同上；伪头校验和恒过；事件全局时间有序 |
 | UD1–UD4 | udp 字节层往返：随机矩阵 ×3 种子（边界端口 × 随机负载含空）；checksum_zero=0x0000 未计算不校验；checksum_error 注入；length_delta 双向（声明<实收=填充剔除非错误/声明>实收=length）；<8B truncated；上游缺地址不臆测 | 同上；伪头校验和恒过 |
 | X1（链） | 分路语义字节层锚点：非本族 kind/协议号（ICMP=1、UDP→TCP、ARP 帧）静默丢弃不误报；图路径全链（ethernet→ipv4→{tcp,udp} 链式锁定、错误注入、分片、流汇总）见 tests/integration/test_tcpip_chain.py | 丢弃计数可见、逐层事件字段与 payload 无损 |
+| SMB1 | 随机矩阵 ×3 种子：全操作词表（Send/Receive Byte、Write/Read Byte、Word、Process Call、Block W/R count 2..32）× pec on/off × 随机 addr/command/data（掺 0x00/0xFF/0x55/0xAA 形态）× freq {50k,100k,400k}；歧义锚点：block_read(count=3) 带 PEC 判别可还原、无 PEC 按固定形状优先（process_call）；auto 探测 pec_ok / 无 PEC 流量零误报 / 翻转报 pec；编码端 fail fast（未知 op、count=1、block 33）；final_nack 透传 | decode(encode_smbus→encode_i2c)==x：op/addr/command/data/pec_ok 逐字段零误差；错误即字段解码不中断；to_dict 过 schema；事件全局时间有序 |
+| SMB2 | 错误注入（图路径 lock i2c→lock smbus）：PEC 字节翻转（auto）、write/read 侧 block count=33、波形截断（末笔无 STOP）、读末字节 NACK | `pec`/`block_len`/`truncated`/`nack` 错误字段各就位，缺陷不中断后续事务；字节照实呈现 |
+| SMB3 | 分层链编排：上游未锁报错、锁定回执、chained 图形状、upstream_key/指纹/注入映射继承、两层报告并存、档案 save/open 重建链（i2c_source 物化） | 全部按 ADR-027 语义成立；smbus.transaction 逐字段无损 |
 
 ## 真实样本（`tests/data/`，自本机采集目录复制的小文件）
 

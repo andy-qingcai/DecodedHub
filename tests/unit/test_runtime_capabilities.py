@@ -17,7 +17,7 @@ def test_runtime_matrix_matches_live_registries() -> None:
     assert {item["protocol"] for item in matrix["protocols"]} == {
         "uart", "i2c", "spi", "uplink", "downlink", "i3c", "avsbus", "swd",
         "a429", "can", "emmc", "ethernet", "ipv4", "jtag", "lin", "mdio",
-        "onewire", "sdio", "i2s", "tcp", "udp", "usb11", "ws2812"
+        "onewire", "sdio", "smbus", "i2s", "tcp", "udp", "usb11", "ws2812"
     }
     assert set(matrix["formats"]) == set(SUPPORTED_FORMATS)
     assert all(item["node_type"] and item["presentation"] for item in matrix["protocols"])

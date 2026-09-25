@@ -35,7 +35,7 @@ def test_protocol_presentations_registered_on_import():
     assert protos == sorted(["uart", "i2c", "spi", "uplink", "downlink", "i3c",
                              "a429", "avsbus", "swd", "can", "emmc", "ethernet",
                              "ipv4", "jtag", "lin", "mdio", "onewire", "sdio",
-                             "i2s", "tcp", "udp", "usb11", "ws2812"]) + ["fields"]
+                             "smbus", "i2s", "tcp", "udp", "usb11", "ws2812"]) + ["fields"]
     for kind, proto in [("uart.frame", "uart"), ("uart.warn", "uart"),
                         ("i2c.transfer", "i2c"), ("i2c.addr", "i2c"),
                         ("spi.word", "spi"), ("uplink.frame", "uplink"),
@@ -107,6 +107,8 @@ def test_csv_header_union_matches_current_order():
         "onewire_dir", "onewire_value", "onewire_rom", "onewire_presence",
         # sdio（cmd_index 与 emmc 共用，归先注册的 emmc；argument 在此首现）
         "argument", "resp_type", "rca", "flags", "crc_ok", "payload_hex",
+        # smbus（全列 smbus_ 前缀，全并集独特）
+        "smbus_op", "smbus_addr", "smbus_cmd", "smbus_pec", "smbus_data_hex",
         # spi
         "mosi", "miso",
         # swd
@@ -183,6 +185,7 @@ def test_all_preview_kinds_union_contains_downlink():
                           "mdio.transfer",
                           "onewire.reset", "onewire.byte", "onewire.rom",
                           "sdio.command", "sdio.response",
+                          "smbus.transaction",
                           "spi.transfer", "spi.word",
                           "swd.transfer", "swd.reset",
                           "tcp.segment", "tcp.flow",

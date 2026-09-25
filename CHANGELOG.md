@@ -12,6 +12,15 @@
   synthesis encoders (`encode_ipv4/encode_tcp/encode_udp`) exposing checksum/
   length/fragment fault injection, a full graph-path chain integration test,
   and byte-layer roundtrip property matrices.
+- Add SMBus 2.0 decoding as a layered chain over I2C (`protocols/smbus`,
+  ADR-027, second real upstream consumer after ipv4←ethernet): the pure
+  event consumer `smbus_decode` classifies `i2c.transfer` summaries into
+  Send/Receive Byte, Write/Read Byte, Word (low byte first), Process Call
+  and Block Write/Read (N≤32) transactions, validates PEC (CRC-8 poly 0x07,
+  `pec` auto/on/off, with PEC coverage doubling as a shape discriminator for
+  ambiguous combined transfers), passes nack/truncated through from upstream,
+  extracts the `data` payload, and ships a synthesis encoder emitting i2c
+  transaction structures for `encode_i2c` round trips.
 - Add passive Ethernet 10BASE-T decoding from the TD+/TD- digital differential
   pair: Manchester clock recovery, envelope/SFD framing, EtherType/LLC and
   single VLAN tag parsing, CRC-32 FCS validation with runt/giant/alignment

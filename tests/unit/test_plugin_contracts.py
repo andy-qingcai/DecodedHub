@@ -18,7 +18,7 @@ def test_all_existing_protocols_load_through_descriptors() -> None:
     assert [item.protocol for item in plugins.load_plugins()] == sorted(
         ["uart", "i2c", "spi", "uplink", "downlink", "i3c", "avsbus", "swd",
          "a429", "can", "emmc", "ethernet", "ipv4", "jtag", "lin", "mdio",
-         "onewire", "sdio", "i2s", "tcp", "udp", "usb11", "ws2812"]
+         "onewire", "sdio", "smbus", "i2s", "tcp", "udp", "usb11", "ws2812"]
     )
 
 
