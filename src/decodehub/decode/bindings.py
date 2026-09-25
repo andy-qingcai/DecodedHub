@@ -267,19 +267,6 @@ def clone_anchor_graph(anchor_graph: Graph) -> tuple[list, list]:
     return clone_graph(anchor_graph, UL_PREFIX)
 
 
-def strip_upstream_prefix(graph: Graph) -> Graph:
-    """从内嵌克隆中还原上游子图（去 UP_PREFIX）——链式锁参数重建用（ADR-027）。"""
-    g = Graph()
-    for nid, spec in graph.nodes.items():
-        if nid.startswith(UP_PREFIX):
-            g.add_node(nid[len(UP_PREFIX):], spec.type, **spec.params)
-    for e in graph.edges:
-        if e.src.startswith(UP_PREFIX) and e.dst.startswith(UP_PREFIX):
-            g.add_edge(e.src[len(UP_PREFIX):], e.src_port,
-                       e.dst[len(UP_PREFIX):], e.dst_port)
-    return g
-
-
 def graph_fingerprint(graph: Graph) -> str:
     """图结构指纹：节点 (id,type,params) + 边的规范化 JSON 哈希。
 
