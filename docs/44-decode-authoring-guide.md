@@ -73,6 +73,21 @@ class MyprotoEvent(DecodedEvent):
 - 事件必须**全局时间有序**（Saleae 不变量）；`t_start/t_end` 用真实秒。
 - 错误码自拟（`"parity"`/`"framing"`/`"truncated"`/`"nack"`…风格），在 README
   事件小节成表。
+- **新错误码必须先注册**：在 `decode.py` 模块顶层调
+  `register_error_codes({...})`（自 `...schema` 导入；随 §2.8 导入链在启动期
+  执行，mdio/can/a429 先例）：
+
+  ```python
+  from ...schema import register_error_codes
+
+  register_error_codes({"myproto-oddity", "myproto-overflow"})
+  ```
+
+  词表校验防拼写错。**不注册的后果**：携带该码的事件 `to_dict()` 抛
+  「未知事件错误码」——发布语言（ADR-004）只认已注册码，拼错在序列化/
+  导出期即暴露而非静默丢字段。README 错误码表应与注册集一一对应；
+  通用码（`nack`/`parity`/`framing`/`truncated`/`crc`/`no-address` 等）
+  已在引擎基础词表内，无需重复注册。
 
 ### 2.2 `decode.py` — 解码节点
 
