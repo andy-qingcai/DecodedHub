@@ -238,8 +238,9 @@ def test_et_config_errors_fail_fast():
 
 
 def test_et_polarity_inversion_is_self_consistent():
-    """极性惯例自洽：编码器/解码器同取反（全部落值取反的等价波形）解码一致
-    ——TD+/TD− 探头对调后 bit 流取反，仅帧内容失效而非解码崩溃。"""
+    """极性惯例自洽（docs/60 矩阵 ET11）：编码器/解码器同取反（全部落值取反
+    的等价波形）解码一致——TD+/TD− 探头对调后 bit 流取反，仅帧内容失效而非
+    解码崩溃。"""
     wave = encode_ethernet([(BCAST, 0x001122334455, 0x0800, bytes(range(46, 92)))])
     evs = run_eth(wave)
     assert not frames(evs)[0].errors

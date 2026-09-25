@@ -3,7 +3,7 @@
 > Ethernet 10BASE-T（IEEE 802.3 Clause 7/14，10 Mbit/s）被动解码：从 TD+/TD−
 > 数字差分对恢复 Manchester 编码的 MAC 帧。解码吃**数字跳变流**
 > （DigitalWave，两通道），编码产出同一表示——构成往返测试对
-> （`tests/property/test_ethernet_roundtrip.py`，矩阵 ET1–ET10 见
+> （`tests/property/test_ethernet_roundtrip.py`，矩阵 ET1–ET11 见
 > docs/60-testing.md）。
 >
 > **诚实不支持**：100BASE-TX 及更高速率（4B/5B + MLT-3 三电平、125 Mbaud）

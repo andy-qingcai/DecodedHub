@@ -122,6 +122,17 @@
 | EM16 | 同一序列 1/4/8 位解出语义一致 | 帧/块/状态跨宽度一致 |
 | E1 | 采集尾截断 | truncated 事件 + 前序完整 |
 | G1 | 图级：环/类型失配/缺输入/未知参数 | 构建期拒绝（异常消息含规则名） |
+| ET1 | 随机矩阵 ×3 种子：Eth-II/LLC/单 VLAN tag × 随机负载 0–1500B（掺 0x00/0xFF/0x55/0xAA 形态）× 广播/组播/单播 MAC × ifg {0(→2),96,400} × 钟差 ±2% | decode(encode(x))==x：MAC/EtherType/vid/length/payload 逐字段零误差；fcs_ok 且无 errors、无告警事件 |
+| ET2 | 边界负载形态：全 0xFF（全同值位）/ 全 0x55（帧内近乎全交替，T2 间隔仅 SFD 一处）/ 1500B 最大帧（1518B 恰不 giant） | 时钟恢复不退化；1518B 恰不 giant；jitter+drift 下零误差 |
+| ET3 | 0x8100 单 VLAN tag（TCI→vid 12 位、内层 EtherType 后移） | vlan/vid/ethertype 正确、payload 从 tag 后起 |
+| ET4 | padding 语义：LLC 声明 4B（填充剔除 padded）、Eth-II 4B（填充 L2 不可判定、原样携带）、LLC 恰 46B（无填充） | LLC payload==声明且 padded=True；Eth-II payload==46B 含补零且 padded=False |
+| ET5 | fcs_error_at 首/中/尾逐帧注入 | fcs 错误字段 + fcs_ok=False，字段照常解出，其余帧零误差不中断 |
+| ET6 | runt_at 注入（截断 32B） | runt 错误 + fcs_ok=None（结构不可信），前后帧不受影响 |
+| ET7 | extra_bits_at 尾部多 1 位 | alignment 错误、帧字节完整（FCS 仍成立）、解码不中断 |
+| ET8 | IFG 扰动 {0→2,1,96,400} × 前导码缺损 {56,16,8,0}（SFD 恒在） | 全部零误差同步恢复；IFG 下限回空闲可分帧 |
+| ET9 | 抖动 0.05–0.15 UI × 钟差 {0,±2%,8k,−15k ppm} × 5 组 | 锚定采样逐位重锚吸收，字段零误差 |
+| ET10 | 配置错误：speed 非 10m / 通道缺失 / TD+==TD− / 长度域与 payload 不一致 / preamble 非字节对齐 | 构建期 ValueError（fail fast） |
+| ET11 | 探头极性对调（TD+/TD− 互换解码） | 位流取反 → SFD/FCS 诚实失配（不误报成功），不崩溃 |
 
 ## 真实样本（`tests/data/`，自本机采集目录复制的小文件）
 

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add passive Ethernet 10BASE-T decoding from the TD+/TD- digital differential
+  pair: Manchester clock recovery, envelope/SFD framing, EtherType/LLC and
+  single VLAN tag parsing, CRC-32 FCS validation with runt/giant/alignment
+  error fields, payload extraction hook, and a synthesis encoder with IFG,
+  preamble, jitter/drift and FCS/runt/alignment fault injection.
 - Add the decoder authoring guide (docs/44): per-file contracts, copyable
   templates, load-chain semantics, test/registration requirements, and a PR
   checklist for the folder-as-plugin workflow (ADR-026).
