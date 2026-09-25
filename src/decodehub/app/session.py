@@ -99,8 +99,13 @@ class ProtocolLock:
     source_inputs: 图中需要注入 Capture 的节点 → 源别名（ADR-011 跨源注入；
                   常规协议为单映射，downlink 为双映射：上行子图 + 本源）。
     graph_kind:   图形状元数据（digital=数字直达 / sliced=模拟经切片 /
-                  analog_direct=模拟直达解码 / fan_in=含锚协议子图扇入）——
-                  呈现与回写按此分派，不得嗅探节点 id 字符串。
+                  analog_direct=模拟直达解码 / fan_in=含锚协议子图扇入 /
+                  chained=含上游协议子图分层链）——呈现与回写按此分派，
+                  不得嗅探节点 id 字符串。
+    upstream_key: 分层链上游锁键（`源|实例名`；非链式为空串，ADR-027）。
+    upstream_fp:  锁定时上游子图的图结构指纹（bindings.graph_fingerprint）——
+                  run_decode 对比当前上游锁指纹，不一致即自动重克隆（ADR-027
+                  新鲜度：重锁上游后下游图不静默过期）。
     """
 
     source: str
@@ -111,6 +116,8 @@ class ProtocolLock:
     source_inputs: dict = None
     graph_kind: str = "digital"
     name: str = ""
+    upstream_key: str = ""
+    upstream_fp: str = ""
 
     def __post_init__(self) -> None:
         if self.source_inputs is None:

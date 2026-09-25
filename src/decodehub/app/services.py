@@ -22,12 +22,15 @@ from ..decode.capabilities import capability_matrix, protocol_catalog
 from ..decode.graph import Graph, evaluate, validate
 from ..decode.presentation import all_preview_kinds
 from ..decode.bindings import (
+    UP_PREFIX,
     auto_map_channels,
     build_lock_graph,
     clone_graph,
-    normalize_chain_steps,
     get_binding,
+    graph_fingerprint,
+    normalize_chain_steps,
     strip_anchor_prefix,
+    upstream_param,
 )
 from ..decode.registry import get_registry
 from ..render.format import events_markdown, export_report, EXPORT_FORMAT_KEYS, EXPORT_FORMAT_SPECS
@@ -211,6 +214,10 @@ def lock_protocol(state: SessionState, protocol: str, params: dict | None,
     anchor: tuple[str, ProtocolLock] | None = None
     if binding.requires_sync:
         anchor = _resolve_sync_anchor(state, binding, alias, cap, params)
+    # 分层链上游解析（ADR-027）：上游协议必须已在同一源上锁定
+    upstream_lock: ProtocolLock | None = None
+    if binding.upstream:
+        upstream_lock = _resolve_upstream(state, binding, alias, params)
 
     # 参数严格校验（ADR-021）：可配参数 = 节点 PARAMS（单一权威）+ 角色覆盖 +
     # 会话级参数；未知键报错而非静默按默认值解码
@@ -222,6 +229,8 @@ def lock_protocol(state: SessionState, protocol: str, params: dict | None,
         allowed |= {k for k in _reg[binding.precond_node_type].PARAMS} - _role_keys
     if not binding.analog_direct and cap.digital is None:
         allowed |= set(_reg["slicer"].PARAMS)
+    if binding.upstream:
+        allowed |= {upstream_param(binding.upstream)}
     unknown = set(params) - allowed
     if unknown:
         raise ProtocolLockError(
@@ -235,24 +244,76 @@ def lock_protocol(state: SessionState, protocol: str, params: dict | None,
         tool_params=params,
         source_kind="analog" if (binding.analog_direct or cap.digital is None) else "digital",
         anchor_graph=anchor[1].graph if anchor else None,
+        upstream_graph=upstream_lock.graph if upstream_lock else None,
     )
     validate(graph, get_registry())
     source_inputs = {node: (anchor[0] if role == "anchor" else alias)
                      for role, node in input_nodes.items()}
+    if upstream_lock is not None:
+        # 链式锁不自带源注入节点：克隆的上游子图沿用上游锁的注入映射
+        # （上游是扇入锁时其映射天然多源，同一份结构规则，ADR-027）
+        source_inputs = {f"{UP_PREFIX}{nid}": a
+                         for nid, a in upstream_lock.source_inputs.items()}
 
     state.locks[lock_key] = ProtocolLock(source=alias, protocol=protocol,
                                          params=params, channel_map=cmap, graph=graph,
                                          source_inputs=source_inputs,
                                          graph_kind=binding.graph_kind_for(cap),
-                                         name=name)
+                                         name=name,
+                                         upstream_key=(make_lock_key(upstream_lock.source,
+                                                                     upstream_lock.report_name)
+                                                       if upstream_lock else ""),
+                                         upstream_fp=(graph_fingerprint(upstream_lock.graph)
+                                                      if upstream_lock else ""))
     state.memos.pop(lock_key, None)  # 重建的图参数可能变化,缓存一律淘汰（run_decode 自行继承）
     state.stage = Stage.READY
     role_txt = ", ".join(f"{r}→`{c}`" for r, c in cmap.items())
+    if upstream_lock is not None:
+        role_txt += (f"，上游 `{upstream_lock.source}|{upstream_lock.report_name}`"
+                     if role_txt else f"上游 `{upstream_lock.source}|{upstream_lock.report_name}`")
     plan = (
         f"✅ 锁 `{lock_key}` 已锁定: **{protocol}**（通道映射: {role_txt}）\n\n"
         f"解码计划（inspect_graph 可查）:\n```\n{graph.to_text()}\n```"
     )
     return plan, graph
+
+
+def _resolve_upstream(state: SessionState, binding, alias: str,
+                      params: dict) -> ProtocolLock:
+    """定位分层链协议的上游锁（ADR-027）：必须在**同一源**上已锁定。
+
+    上游锁可按 完整锁键 `源|实例名` / 实例名 指定（`{upstream}_source` 参数，
+    同源多实例消歧，ADR-023，仿扇入 uplink_source 惯例）；缺省 = 该源上唯一的
+    上游协议锁。命中后把完整键物化进 params（重建/档案序列化复用）。
+    """
+    up_protocol = binding.upstream
+    param = upstream_param(up_protocol)
+    cands = [l for l in state.locks.values()
+             if l.protocol == up_protocol and l.source == alias]
+    wanted = params.get(param)
+    if wanted:
+        by_key = {f"{l.source}|{l.report_name}": l for l in cands}
+        by_name = {l.report_name: l for l in cands}
+        up_lock = by_key.get(wanted) or by_name.get(wanted)
+        if up_lock is None:
+            raise ProtocolLockError(
+                f"{param}={wanted!r} 未命中源 {alias!r} 上的任何 {up_protocol} 锁；"
+                f"该源已锁: {[f'{l.source}|{l.report_name}' for l in cands] or '（无）'}"
+                f"——分层链的上游必须与 {binding.protocol} 同源（ADR-008 v1.2："
+                f"跨源时间轴对齐不可行，不做隐式跨源链）"
+            )
+    elif len(cands) == 1:
+        up_lock = cands[0]
+    else:
+        raise ProtocolLockError(
+            f"{binding.protocol} 消费 {up_protocol} 的事件流，但其上游尚未在源 "
+            f"{alias!r} 上锁定"
+            + (f"；该源有 {len(cands)} 把 {up_protocol} 锁，请用 {param} 参数指定"
+               if cands else
+               f"（请先在同源上 lock_protocol(protocol='{up_protocol}')）")
+        )
+    params[param] = f"{up_lock.source}|{up_lock.report_name}"  # 物化完整键
+    return up_lock
 
 
 def _resolve_sync_anchor(state: SessionState, binding, alias: str, cap, params: dict) -> tuple[str, ProtocolLock]:
@@ -312,6 +373,10 @@ def unlock_protocol(state: SessionState, source: str | None, protocol: str | Non
     if not hits:
         return f"无匹配协议锁（source={source!r}, protocol={protocol!r}）；" \
                f"已有: {sorted(state.locks)}"
+    popped = {k for k, _ in hits}
+    # 链式下游提示（ADR-027）：上游被解锁后，依赖它的链式锁在重解码时显式报错
+    dependents = sorted(k for k, l in state.locks.items()
+                        if k not in popped and l.upstream_key in popped)
     for k, _l in hits:
         state.locks.pop(k, None)
         state.reports.pop(k, None)
@@ -319,7 +384,11 @@ def unlock_protocol(state: SessionState, source: str | None, protocol: str | Non
     if not state.locks:
         state.stage = Stage.SOURCE_LOCKED
     left = [f"{l.source}|{l.protocol}" for l in state.locks.values()]
-    return "已解锁 " + ", ".join(k for k, _ in hits) + f"；剩余: {left or '无'}"
+    msg = "已解锁 " + ", ".join(k for k, _ in hits) + f"；剩余: {left or '无'}"
+    if dependents:
+        msg += (f"\n⚠️ 链式锁 {dependents} 依赖刚解锁的上游（ADR-027）；"
+                f"重锁上游之前对它们的 run_decode 会显式报错")
+    return msg
 
 
 # ---------------------------------------------------------------- 管线（ADR-019）---
@@ -493,6 +562,12 @@ def run_decode(state: SessionState, overrides: dict | None, source: str | None) 
     for key, lock in targets:
         graph, params = lock.graph, lock.params
         memo = state.memos.pop(key, None) or {}
+        if lock.upstream_key:
+            # 链式锁新鲜度（ADR-027）：上游被重锁则先重克隆上游子图再解码
+            stale_graph = _refresh_chain_graph(state, key, lock)
+            graph = lock.graph
+            if stale_graph is not None:
+                memo = _inherit_memo(stale_graph, graph, memo)
         if overrides:
             if lock.params.get("_pipeline"):
                 raise ProtocolLockError(
@@ -540,6 +615,44 @@ def _inherit_memo(old_graph: Graph, new_graph: Graph, memo: dict | None) -> dict
                 and old_spec.params == new_spec.params):
             kept[nid] = out
     return kept
+
+
+def _refresh_chain_graph(state: SessionState, key: str,
+                         lock: ProtocolLock) -> Graph | None:
+    """链式锁新鲜度（ADR-027）：上游被重锁（解锁后重锁/参数覆盖重建）则重克隆。
+
+    新鲜度裁决 = 指纹对比：锁定时记录的上游图指纹（upstream_fp）vs 当前上游锁
+    的图指纹。一致 → 原图仍新鲜，直接返回；不一致 → 以当前上游图重建本锁图
+    （build_lock_graph 唯一权威），注入映射随上游锁刷新，旧图交调用方做
+    memo 继承。上游锁已不存在 → 显式 ProtocolLockError（绝不静默用过期子图）。
+    返回被替换的旧图（未重建时 None）。
+    """
+    up = state.locks.get(lock.upstream_key)
+    if up is None:
+        raise ProtocolLockError(
+            f"链式锁 {key} 的上游锁 {lock.upstream_key} 已不存在（被解锁或改名）；"
+            f"请先在同源上重锁 {get_binding(lock.protocol).upstream}，再重解码"
+            f"（ADR-027：链式图不静默过期）"
+        )
+    fp = graph_fingerprint(up.graph)
+    if fp == lock.upstream_fp:
+        return None
+    binding = get_binding(lock.protocol)
+    graph, _nodes = build_lock_graph(
+        binding,
+        channel_map=lock.channel_map,
+        tool_params=lock.params,
+        source_kind="digital",  # 链式建图不感知源模态（无自有 pick/slice 节点）
+        upstream_graph=up.graph,
+    )
+    validate(graph, get_registry())
+    stale_graph = lock.graph
+    lock.graph = graph
+    lock.source_inputs = {f"{UP_PREFIX}{nid}": a
+                          for nid, a in up.source_inputs.items()}
+    lock.upstream_fp = fp
+    state.memos.pop(key, None)
+    return stale_graph
 
 
 def _rebuild_downlink(lock: ProtocolLock, merged_params: dict) -> Graph:
@@ -644,10 +757,22 @@ def _next_figure_path(state: SessionState, cap: Capture, stem: str) -> Path:
 
 
 def _materialize_slice(state: SessionState, key: str, lock, cap: Capture) -> DigitalWave:
-    """模拟源切片：复用图求值取切片输出（命中会话 memo——run_decode 已算过 pick/slice，零重算）。"""
-    sl = evaluate(lock.graph, get_registry(), targets=["slice"],
-                  sources={"apick": {"in": cap}}, memo=state.memos.get(key))
-    state.memos[key] = sl
+    """模拟源切片：复用图求值取切片输出（命中会话 memo——run_decode 已算过 pick/slice，零重算）。
+
+    链式锁自身无 pick/slice 节点（ADR-027）：切片住上游锁的图里，委托上游锁求值。
+    """
+    t_key, t_lock = key, lock
+    if lock.upstream_key:
+        up = state.locks.get(lock.upstream_key)
+        if up is None:
+            raise ProtocolLockError(
+                f"链式锁 {key} 的上游锁 {lock.upstream_key} 已不存在，无法物化切片波形；"
+                f"请重锁上游后重解码"
+            )
+        t_key, t_lock = lock.upstream_key, up
+    sl = evaluate(t_lock.graph, get_registry(), targets=["slice"],
+                  sources={"apick": {"in": cap}}, memo=state.memos.get(t_key))
+    state.memos[t_key] = sl
     return sl["slice"]["out"]
 
 
