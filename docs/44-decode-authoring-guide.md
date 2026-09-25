@@ -73,6 +73,21 @@ class MyprotoEvent(DecodedEvent):
 - 事件必须**全局时间有序**（Saleae 不变量）；`t_start/t_end` 用真实秒。
 - 错误码自拟（`"parity"`/`"framing"`/`"truncated"`/`"nack"`…风格），在 README
   事件小节成表。
+- **新错误码必须先注册**：在 `decode.py` 模块顶层调
+  `register_error_codes({...})`（自 `...schema` 导入；随 §2.8 导入链在启动期
+  执行，mdio/can/a429 先例）：
+
+  ```python
+  from ...schema import register_error_codes
+
+  register_error_codes({"myproto-oddity", "myproto-overflow"})
+  ```
+
+  词表校验防拼写错。**不注册的后果**：携带该码的事件 `to_dict()` 抛
+  「未知事件错误码」——发布语言（ADR-004）只认已注册码，拼错在序列化/
+  导出期即暴露而非静默丢字段。README 错误码表应与注册集一一对应；
+  通用码（`nack`/`parity`/`framing`/`truncated`/`crc`/`no-address` 等）
+  已在引擎基础词表内，无需重复注册。
 
 ### 2.2 `decode.py` — 解码节点
 
@@ -197,15 +212,17 @@ register_presentation(Presentation(
     kind_cn={"myproto.frame": "MyProto", "myproto.warn": "MyProto!"},
     detail_fn=_detail,
     event_fields=("value", "bits"),
-    csv_columns=(("value", lambda ev: ev.value),),  # 列名须全并集独特（先到先得去重）
+    csv_columns=(("myproto_value", lambda ev: ev.value),),  # 列名须全并集独特（撞名注册期报错）
     preview_kinds=("myproto.frame",),
 ))
 ```
 
 - `protocol` = kind 族前缀；`event_fields` 是扩展字段发布契约（schema 校验）。
 - `csv_columns`：(列名, 取值 fn)，行内只填本族列。**列名要在全并集内独特**
-  （先到先得去重；并集按协议名字典序插入、`fields` 三列恒在尾，ADR-026）——
-  撞名会被先注册的协议占位，本族该列静默为空。
+  （惯例：协议语义前缀；并集按协议名字典序插入、`fields` 三列恒在尾，
+  ADR-026）——跨族撞名自注册期即报错（不再先到先得静默让位）；与他族
+  **同语义**共用列（如 i2c/i3c 的 `read`、i2s/spi 的 `word_bits`）须在
+  `shared_csv_columns` 显式声明，并集内仍只占一列。
 - `plot_family`（默认 True）控制时序图画不画本族 span；`preview_kinds` 进
   run_decode 摘要。
 
@@ -325,7 +342,7 @@ myproto = "myhub_myproto"
 | `绑定引用未注册节点类型` | binding 先于 decode 被导入（按 §2.8 模板顺序） |
 | `协议目录 'x' 缺少合法 PLUGIN 描述符` | 新子包没写 `PLUGIN`，或辅助目录没用 `_` 前缀 |
 | 表格里 kind 显示为原文 | `kind` 前缀 ≠ `present.protocol`（族匹配失败，静默 fallback） |
-| CSV 某列恒为空 | 列名与先注册协议撞车（先到先得去重） |
+| 注册期报 `CSV 列名 'x' … 撞名` | 列名与先注册协议撞车：换全并集独特名（协议前缀惯例）；同语义共用列在 `shared_csv_columns` 显式声明 |
 | 工具目录参数文案缺失 | `PARAMS` 某项没写 `doc` |
 | 图构建拒绝数字源 | binding 声明了 `analog_direct`（此类协议只收模拟源） |
 | 解码中断/抛异常处理了信号缺陷 | 数据缺陷必须是事件字段（ADR-004），`raise` 只留给配置错误 |

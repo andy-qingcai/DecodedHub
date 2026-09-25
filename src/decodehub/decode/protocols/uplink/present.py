@@ -32,6 +32,7 @@ register_presentation(Presentation(
     event_fields=("value", "data_bits", "pream_ok", "confidence", "burst"),
     csv_columns=(("value_or_address", _value), ("pream_ok", _pream_ok),
                  ("confidence", _confidence)),
+    shared_csv_columns=("value_or_address", "confidence"),  # 与 uart/i2c/i3c/downlink 同语义共用
     preview_kinds=("uplink.frame",),
     plot_family=False,  # 模拟直达协议：span 走 analog_plot 的 events 通道（ADR-010）
 ))

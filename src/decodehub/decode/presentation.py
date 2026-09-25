@@ -36,13 +36,44 @@ class Presentation:
     csv_columns: tuple[tuple[str, Callable], ...] = ()   # 协议专有 CSV 列 (列名, 取值fn)
     event_fields: tuple[str, ...] = ()                    # 事件扩展字段 schema
     plot_family: bool = True                             # timing_plot 是否画该族 span
-    preview_kinds: tuple[str, ...] = ()                  # run_decode 摘要预览包含的 kind
+    preview_kinds: tuple[str, ...] = ()                  # run_decode 摘要包含的 kind
+    # 与他族**同语义共用**的 CSV 列名（显式声明；如 i2c/i3c 的 read、i2s/spi 的
+    # word_bits）。未声明共用的跨族撞名列在注册期报错（先到先得静默让位已废除）。
+    shared_csv_columns: tuple[str, ...] = ()
+
+
+def _csv_column_owner(name: str) -> str | None:
+    """列名 → 已注册族（单一权威 = _PRESENTATIONS，无需第二份全局状态）。"""
+    for p in _PRESENTATIONS.values():
+        if any(n == name for n, _fn in p.csv_columns):
+            return p.protocol
+    return None
 
 
 def register_presentation(p: Presentation) -> None:
-    """注册一个协议族的呈现约定；重复 protocol 抛 ValueError。"""
+    """注册一个协议族的呈现约定；重复 protocol 或跨族 CSV 列撞名抛 ValueError。
+
+    CSV 专有列名在全协议并集内必须独特：撞名（先注册方占列、后注册方数据
+    静默混入他族表头）自本版起在注册期报错；与他族共用的**同语义**列须在
+    `shared_csv_columns` 显式声明（并集内仍只占一列，位置归先注册族）。
+    """
     if p.protocol in _PRESENTATIONS:
         raise ValueError(f"协议呈现重复注册: {p.protocol}")
+    own = {name for name, _fn in p.csv_columns}
+    unknown_shared = set(p.shared_csv_columns) - own
+    if unknown_shared:
+        raise ValueError(
+            f"协议 {p.protocol} 的 shared_csv_columns 声明了不属于本族 csv_columns "
+            f"的列: {sorted(unknown_shared)}")
+    for name in sorted(own):
+        owner = _csv_column_owner(name)
+        if owner is not None and owner != p.protocol \
+                and name not in p.shared_csv_columns:
+            raise ValueError(
+                f"协议 {p.protocol} 的 CSV 列名 {name!r} 与已注册协议 {owner} 撞名"
+                f"（静默混入他族表头已废除）；"
+                f"请换全并集独特的名字（惯例：协议语义前缀），"
+                f"同语义共用列则在 shared_csv_columns 显式声明")
     register_kinds(p.kind_cn)
     fields = list(p.event_fields)
     fields.extend(name for name, _fn in p.csv_columns if name not in fields)

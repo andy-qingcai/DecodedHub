@@ -147,13 +147,18 @@ class TestParamsCommand:
         assert main(["params", "nope"]) == 1
 
     def test_slicer_params_listed_for_sliced_protocols(self, capsys):
-        """模拟源上的数字协议经 slicer 切片：目录补列切片参数（params 与可配集合同源）。"""
+        """模拟源上的数字协议经 slicer 切片：目录补列切片参数（params 与可配集合同源）。
+
+        两类例外（都不经切片）：模拟直达协议、链式协议（ADR-027，纯事件消费者
+        永不建 slicer 节点——目录与 lock 白名单同一并入规则）。
+        """
         from decodehub.decode.bindings import get_binding
         from decodehub.decode.registry import get_registry
         slicer_keys = set(get_registry()["slicer"].PARAMS)
         for proto, c in services.PROTOCOL_CATALOG.items():
-            if get_binding(proto).analog_direct:
-                assert slicer_keys.isdisjoint(c["params"])  # 模拟直达不经切片
+            binding = get_binding(proto)
+            if binding.analog_direct or binding.upstream:
+                assert slicer_keys.isdisjoint(c["params"])
             else:
                 assert slicer_keys <= set(c["params"])
         from decodehub.cli.main import main

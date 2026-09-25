@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Behavior change (engine hardening): chained protocol locks and
+  `protocol_catalog()` no longer expose/route slicer parameters
+  (`threshold`/`hysteresis`/`names`) — chained bindings (ADR-027) never build
+  a slicer node, so the catalog no longer promises parameters that lock
+  rejects, and analog-source chain locks no longer silently persist unroutable
+  ones.
+- Behavior change (engine hardening): `register_presentation` now rejects
+  cross-family CSV column-name collisions at registration time with a
+  `ValueError`, replacing the previous first-registrant-wins silent yield that
+  surfaced only as mixed-data columns in exports. Same-semantics shared
+  columns (the 7 pre-existing pairs, e.g. `read` for i2c/i3c and `word_bits`
+  for i2s/spi) are now declared explicitly via the new
+  `Presentation.shared_csv_columns` field; exported CSV headers are unchanged.
 - Add layered TCP/IP decode chain over the ADR-027 upstream mechanism
   (`protocols/ipv4` + `protocols/tcp` + `protocols/udp`, chaining
   `ethernet -> ipv4 -> {tcp, udp}`): pure event-consumer nodes parse IPv4

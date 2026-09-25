@@ -27,7 +27,7 @@ from decodehub.decode.bindings import (
 from decodehub.decode.events import DecodedEvent
 from decodehub.decode.graph import Graph, GraphValidationError, Param, validate
 from decodehub.decode.registry import NODE_REGISTRY, get_registry, register
-from decodehub.decode.synth import encode_uart, save_kingst_csv
+from decodehub.decode.synth import analogify, encode_uart, save_kingst_csv
 from decodehub.shared.errors import ConfigError, ProtocolLockError
 
 # ------------------------------------------------------------ 合成协议设施 ---
@@ -109,6 +109,21 @@ def chain_state(tmp_path):
     st = SessionState()
     services.ingest(st, str(p), None, None)
     return st, p
+
+
+def _analog_chain_state():
+    """单模拟源会话（别名 cap1）：链式锁在模拟源上的白名单行为用。"""
+    from decodehub.acquisition.project import Project, SourceEntry
+    from decodehub.shared.waves import Capture, CaptureMeta
+
+    ch = analogify(encode_uart(b"CHAIN", baud=115200, idle_bits=2.0, seed=1),
+                   name="TX", fs=10_000_000.0)
+    st = SessionState()
+    st.project = Project()
+    st.project.add(SourceEntry(alias="cap1", capture=Capture(
+        meta=CaptureMeta(source_kind="synth", format_key="synth"),
+        analog=[ch], capture_id="synth-analog")))
+    return st
 
 
 # ---------------------------------------------------------------- 引擎层 ---
@@ -215,6 +230,21 @@ class TestBindingRegistration:
         assert cat["uart"]["upstream"] is None
         assert "uart_source" in cat["syntha"]["params"]
 
+    def test_chained_catalog_excludes_slicer_params(self, synth):
+        """能力目录不向链式协议泄漏 slicer 参数（目录承诺 = lock 行为，ADR-027）。
+
+        链式协议永不建 slicer 节点（build_lock_graph 的 upstream 分支早于切片
+        分支）：目录展示 threshold/hysteresis/names 就是承诺 lock 永不接受的参数。
+        """
+        from decodehub.decode.capabilities import protocol_catalog
+
+        cat = protocol_catalog()
+        slicer_keys = {"threshold", "hysteresis", "names"}
+        assert not slicer_keys & set(cat["syntha"]["params"])
+        assert not slicer_keys & set(cat["synthb"]["params"])
+        assert set(cat["syntha"]["params"]) == {"prefix", "uart_source"}
+        assert slicer_keys <= set(cat["uart"]["params"])  # 数字协议仍声明切片参数
+
 
 # ------------------------------------------------------------ 锁定编排 ---
 
@@ -268,6 +298,22 @@ class TestChainLockOrchestration:
         services.lock_protocol(st, "uart", {}, None)
         with pytest.raises(ProtocolLockError, match="未知参数"):
             services.lock_protocol(st, "syntha", {"prefx": "x"}, None)
+
+    def test_chained_lock_on_analog_source_rejects_slicer_params(self, synth):
+        """模拟源上的链式锁不路由 slicer 参数（与能力目录同一并入规则）。
+
+        修复前模拟源上 slicer 参数被静默接受，参数随锁持久化却无节点可路由
+        （死配置）；数字协议自身（uart）在同源上仍可配切片参数。
+        """
+        st = _analog_chain_state()
+        services.lock_protocol(st, "uart", {"threshold": 1.2}, None)
+        with pytest.raises(ProtocolLockError, match="未知参数"):
+            services.lock_protocol(st, "syntha", {"threshold": 1.2}, None)
+        services.lock_protocol(st, "syntha", {}, None)
+        graph = st.locks["cap1|syntha"].graph
+        # 克隆的上游子图（含 uart 的切片节点）+ 本协议解码节点，无新增自有切片
+        assert set(graph.nodes) == {"up_apick", "up_slice", "up_uart_decode",
+                                    "syntha_decode"}
 
     def test_mutual_upstream_cycle_fails_clear(self, synth, chain_state):
         """互相声明 upstream 的两个协议谁都不能先锁——报错清晰而非死锁/成图。"""

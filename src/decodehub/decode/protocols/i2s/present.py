@@ -33,5 +33,6 @@ register_presentation(Presentation(
         ("word_bits", lambda ev: ev.word_bits if _is_word(ev) else ""),
         ("slot_bits", lambda ev: ev.slot_bits if _is_word(ev) else ""),
     ),
+    shared_csv_columns=("word_bits",),  # 与 spi 同语义共用
     preview_kinds=("i2s.word",),
 ))

@@ -38,5 +38,7 @@ register_presentation(Presentation(
     event_fields=("address", "is_10bit", "read", "data_bytes", "acks", "byte_index"),
     csv_columns=(("value_or_address", _address), ("read", _read),
                  ("data_bytes", _data_bytes), ("acks", _acks)),
+    shared_csv_columns=("value_or_address", "read", "data_bytes",
+                        "acks"),  # value_or_address 与 uart 等共用，其余与 i3c 同语义共用
     preview_kinds=("i2c.transfer", "i2c.addr"),
 ))
