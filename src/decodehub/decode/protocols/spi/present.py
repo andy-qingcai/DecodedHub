@@ -32,5 +32,6 @@ register_presentation(Presentation(
     detail_fn=_detail,
     event_fields=("mosi", "miso", "word_bits", "words"),
     csv_columns=(("mosi", _mosi), ("miso", _miso), ("word_bits", _word_bits)),
+    shared_csv_columns=("word_bits",),  # 与 i2s 同语义共用
     preview_kinds=("spi.transfer", "spi.word"),
 ))

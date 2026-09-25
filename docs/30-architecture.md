@@ -181,7 +181,8 @@ DISCOVERY ──lock_source(成功)──▶ SOURCE_LOCKED ──lock_protocol(�
 扩展现有 present.py 数据级约定，不急于开客制模块。
 
 引擎、网关、呈现、**应用层**零改动——图模板由 `decode/bindings.py` 的
-`build_lock_graph` 按绑定统一构建（数字/切片/模拟直达/跨源扇入四形态），
+`build_lock_graph` 按绑定统一构建（数字/切片/模拟直达/跨源扇入/分层链五形态，
+链式 `binding.upstream` 见 ADR-027），
 工具目录和协议参数 schema 从能力矩阵派生，
 新协议事件自动获得 JSON/Markdown/CSV/图表渲染（渲染只依赖 `DecodedEvent` 基础字段）。
 

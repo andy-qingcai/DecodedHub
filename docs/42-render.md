@@ -26,6 +26,7 @@ ADR-014）翻译为呈现策略；`render_timing` 只做查表分派 + 切片物
 | `sliced` | 切片时序 | `timing_plot` | 模拟源经图求值物化切片波形（应用层 `_materialize_slice`） |
 | `analog_direct` | 突发时序 | `analog_plot` | 原始波形 + 事件 span（ADR-010） |
 | `fan_in` | 突发时序 | `analog_plot` | 锚点扇入（ADR-011），span 同上 |
+| `chained` | 解码时序 | `timing_plot` | 分层链（ADR-027）；模拟源时切片物化委托上游锁的图求值 |
 
 新增呈现形态 = plots.py 加叶子渲染器 + ROUTES 登记一行（绑定的
 graph_kind_for 返回新键）——应用层/工具层零改动。路由缺口（新绑定先行、

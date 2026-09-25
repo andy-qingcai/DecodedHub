@@ -22,5 +22,6 @@ register_presentation(Presentation(
     detail_fn=_detail,
     event_fields=("value", "parity", "data_bits"),
     csv_columns=(("value_or_address", _value),),
+    shared_csv_columns=("value_or_address",),  # 与 i2c/i3c/downlink/uplink 同语义共用
     preview_kinds=("uart.frame",),
 ))

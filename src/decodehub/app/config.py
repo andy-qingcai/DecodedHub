@@ -36,7 +36,7 @@ from pathlib import Path
 
 from ..render.format import EXPORT_FORMAT_KEYS
 from ..shared.errors import ConfigError
-from .profile import LockSpec, ProfileSpec, SourceSpec, load_profile
+from .profile import LockSpec, ProfileSpec, SourceSpec, chain_lock_problems, load_profile
 from .session import (duplicate_lock_key_problems, make_lock_key,
                       name_constraint_problems, sink_name_conflict_problems)
 from ..decode.bindings import normalize_chain_steps
@@ -289,6 +289,11 @@ def _parse_inline_decode(d: dict, run_name: str, where: str) -> ProfileSpec:
     if probs:
         raise ConfigError(f"{where}: 协议锁声明冲突\n"
                           + "\n".join(f"- {p}" for p in probs))
+    # 链式锁链序（ADR-027）：上游锁必须同源且先声明（清单顺序即应用顺序）
+    chain_probs = chain_lock_problems(list(enumerate(spec.locks)))
+    if chain_probs:
+        raise ConfigError(f"{where}: 分层链锁声明无效\n"
+                          + "\n".join(f"- {p}" for p in chain_probs))
     return spec
 
 

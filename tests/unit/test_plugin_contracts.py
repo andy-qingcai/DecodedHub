@@ -6,6 +6,8 @@ import pathlib
 
 import pytest
 
+from synth_protocol import synthetic_protocol  # noqa: F401  fixture 导入即生效
+
 
 def _module(name: str):
     assert importlib.util.find_spec(name) is not None
@@ -14,12 +16,15 @@ def _module(name: str):
 
 def test_all_existing_protocols_load_through_descriptors() -> None:
     plugins = _module("decodehub.decode.plugins")
-    # 目录扫描按协议名字典序发现（ADR-026：确定序，跨平台一致）
-    assert [item.protocol for item in plugins.load_plugins()] == sorted(
-        ["uart", "i2c", "spi", "uplink", "downlink", "i3c", "avsbus", "swd", "can",
-         "emmc", "jtag", "lin", "mdio", "onewire", "sdio", "sent", "i2s",
-         "usb11", "ws2812"]
-    )
+    # 目录扫描按协议名字典序发现（ADR-026：确定序，跨平台一致）。
+    # 协议成员清单派生自目录本身（无中心元组可改，新增协议零测试改动），
+    # 此处只守护「加载序 = 字典序」与「加载集 = 发现集」两个来源一致性。
+    loaded = plugins.load_plugins()
+    assert [item.protocol for item in loaded] == sorted(
+        item.protocol for item in loaded)
+    assert {item.protocol for item in loaded} == {
+        item.protocol for item in plugins.discover_builtin()}
+    assert loaded  # 非空：防目录扫描被静默破坏
 
 
 def test_builtin_plugins_derive_from_directory_not_a_central_list() -> None:
@@ -94,3 +99,30 @@ def test_adapter_contract_accepts_adapter_spec() -> None:
 
     for spec in SPECS.values():
         contracts.validate_adapter_contract(spec)
+
+
+def test_new_protocol_needs_zero_test_changes(synthetic_protocol) -> None:
+    """ADR-026 自证：临时注册一个假协议，本文件的派生断言零改动继续成立。
+
+    假协议走与真实协议相同的注册链（节点/绑定/呈现注册 → 描述符进入
+    load_plugins 时过同一套加载期校验；真实协议的描述符来自目录扫描，
+    已由 test_builtin_plugins_derive_from_directory_not_a_central_list 守护）。
+    此前本文件的协议名字面量清单是四轮协议任务（ethernet/a429/tcpip/smbus）
+    适配度报告 §3.1 的同源合并冲突面，现派生化收口。
+    """
+    plugins = _module("decodehub.decode.plugins")
+    import decodehub.decode.protocols as pkg
+
+    synth = synthetic_protocol
+    folders = {
+        p.name for p in pathlib.Path(pkg.__file__).parent.iterdir()
+        if p.is_dir() and not p.name.startswith(("_", "."))
+        and (p / "__init__.py").exists()
+    }
+    # 磁盘上没有合成协议目录：目录发现不受测试期注册影响
+    assert {d.protocol for d in plugins.discover_builtin()} == folders
+    # 描述符经完整加载期校验（绑定/呈现/节点/契约）进入插件注册表
+    desc = plugins.PluginDescriptor(protocol=synth.protocol, module=__name__,
+                                    node_type=synth.node_type)
+    loaded = plugins.load_plugins(extra=[desc])
+    assert synth.protocol in {d.protocol for d in loaded}

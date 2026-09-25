@@ -92,5 +92,7 @@ register_presentation(Presentation(
         ("bcr", _bcr),
         ("dcr", _dcr),
     ),
+    shared_csv_columns=("value_or_address", "read", "data_bytes",
+                        "acks"),  # value_or_address 与 uart 等共用，其余与 i2c 同语义共用
     preview_kinds=("i3c.transfer", "i3c.addr", "i3c.ccc", "i3c.daa"),
 ))

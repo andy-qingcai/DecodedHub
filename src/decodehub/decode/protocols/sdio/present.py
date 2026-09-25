@@ -27,5 +27,6 @@ register_presentation(Presentation(
         ("payload_hex", lambda ev: f"0x{ev.payload:030X}"
          if ev.payload is not None else ""),
     ),
+    shared_csv_columns=("cmd_index",),  # 与 emmc 同语义共用
     preview_kinds=("sdio.command", "sdio.response"),
 ))

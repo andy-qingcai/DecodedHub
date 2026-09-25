@@ -191,7 +191,26 @@
 | SE9 | 模拟路径（analogify+Slicer，5MHz/摆率/噪声） | 零误差（切割保留下降沿） |
 | SE10 | 采集尾截断（第 2 帧数据段中途） | truncated 告警；前序帧完整；已解出 nibble 照常发出 |
 | E1 | 采集尾截断 | truncated 事件 + 前序完整 |
+| A429 | 往返矩阵：速率 {100k, 12.5k} × auto/显式 × 随机 label/data × SDI/SSM 边界（0/3）× gap {4,5,8} 位 × 抖动 0.1UI/间隔抖动 0.3 位；恰 4 位 gap 干净 vs 3 位欠间隔告警不断流；min_gap_bits 语义（同波形阈值 2/4/6）；parity 注入（int/list，数值照常解出、后续字干净）；抖动/钟漂扫描（±0.2UI × ≤2000ppm）；连续 24 字流有序；采集尾截断（truncated + parity_ok=False）；混两档速率（speed-mixed 告警、快档照常、慢档诚实降级）；线对双高注入（invalid-level，字不受影响）；手写线上位序锚点（label 205o MSB 先行 + LSB 先行字段 + 全 0 字 P=1，不经 encode.py）；fmt 三态注释只改呈现；模拟路径（analogify+slicer 差分对逐线切片）零误差；to_dict 过 schema；通道配置错误 fail fast | decode(encode(x))==x 零误差零告警；错误即字段解码不中断（ADR-004）；事件全局时间有序；构建期 ValueError |
 | G1 | 图级：环/类型失配/缺输入/未知参数 | 构建期拒绝（异常消息含规则名） |
+| ET1 | 随机矩阵 ×3 种子：Eth-II/LLC/单 VLAN tag × 随机负载 0–1500B（掺 0x00/0xFF/0x55/0xAA 形态）× 广播/组播/单播 MAC × ifg {0(→2),96,400} × 钟差 ±2% | decode(encode(x))==x：MAC/EtherType/vid/length/payload 逐字段零误差；fcs_ok 且无 errors、无告警事件 |
+| ET2 | 边界负载形态：全 0xFF（全同值位）/ 全 0x55（帧内近乎全交替，T2 间隔仅 SFD 一处）/ 1500B 最大帧（1518B 恰不 giant） | 时钟恢复不退化；1518B 恰不 giant；jitter+drift 下零误差 |
+| ET3 | 0x8100 单 VLAN tag（TCI→vid 12 位、内层 EtherType 后移） | vlan/vid/ethertype 正确、payload 从 tag 后起 |
+| ET4 | padding 语义：LLC 声明 4B（填充剔除 padded）、Eth-II 4B（填充 L2 不可判定、原样携带）、LLC 恰 46B（无填充） | LLC payload==声明且 padded=True；Eth-II payload==46B 含补零且 padded=False |
+| ET5 | fcs_error_at 首/中/尾逐帧注入 | fcs 错误字段 + fcs_ok=False，字段照常解出，其余帧零误差不中断 |
+| ET6 | runt_at 注入（截断 32B） | runt 错误 + fcs_ok=None（结构不可信），前后帧不受影响 |
+| ET7 | extra_bits_at 尾部多 1 位 | alignment 错误、帧字节完整（FCS 仍成立）、解码不中断 |
+| ET8 | IFG 扰动 {0→2,1,96,400} × 前导码缺损 {56,16,8,0}（SFD 恒在） | 全部零误差同步恢复；IFG 下限回空闲可分帧 |
+| ET9 | 抖动 0.05–0.15 UI × 钟差 {0,±2%,8k,−15k ppm} × 5 组 | 锚定采样逐位重锚吸收，字段零误差 |
+| ET10 | 配置错误：speed 非 10m / 通道缺失 / TD+==TD− / 长度域与 payload 不一致 / preamble 非字节对齐 | 构建期 ValueError（fail fast） |
+| ET11 | 探头极性对调（TD+/TD− 互换解码） | 位流取反 → SFD/FCS 诚实失配（不误报成功），不崩溃 |
+| IP1–IP6 | ipv4 字节层往返：随机矩阵 ×3 种子（地址 0.0.0.0/255.255.255.255 等全交叉 × 协议号 × TTL/DSCP/ECN/ID/DF × options 0–40B × 掺边界字节随机负载 0–1400B）；frag_offset 边界 0/8/65528、分片 MF 如实报告不重组；checksum_error 注入；total_len 三态（padding 剔除/越出实收 truncated/小于头长 length）；version≠4；编码端配置错误 fail fast | decode(encode(x))==x 逐字段零误差零告警；错误即字段解码不断流；to_dict 过 schema |
+| TC1–TC5 | tcp 字节层往返：随机矩阵 ×3 种子（端口 0/1/65535 × seq/ack u32 边界 × 8 项标志位集全随机 × window/urgent × options 0–12B × 随机负载）；标志可读串⇄位集互转；checksum_error 与伪头地址错位负样本；<20B/坏 data_offset；tcp.flow 聚合（方向四元组/字节数/SYN→FIN/seq 回退重传=1）且 flows=False 可关 | 同上；伪头校验和恒过；事件全局时间有序 |
+| UD1–UD4 | udp 字节层往返：随机矩阵 ×3 种子（边界端口 × 随机负载含空）；checksum_zero=0x0000 未计算不校验；checksum_error 注入；length_delta 双向（声明<实收=填充剔除非错误/声明>实收=length）；<8B truncated；上游缺地址不臆测 | 同上；伪头校验和恒过 |
+| X1（链） | 分路语义字节层锚点：非本族 kind/协议号（ICMP=1、UDP→TCP、ARP 帧）静默丢弃不误报；图路径全链（ethernet→ipv4→{tcp,udp} 链式锁定、错误注入、分片、流汇总）见 tests/integration/test_tcpip_chain.py | 丢弃计数可见、逐层事件字段与 payload 无损 |
+| SMB1 | 随机矩阵 ×3 种子：全操作词表（Send/Receive Byte、Write/Read Byte、Word、Process Call、Block W/R count 2..32）× pec on/off × 随机 addr/command/data（掺 0x00/0xFF/0x55/0xAA 形态）× freq {50k,100k,400k}；歧义锚点：block_read(count=3) 带 PEC 判别可还原、无 PEC 按固定形状优先（process_call）；auto 探测 pec_ok / 无 PEC 流量零误报 / 翻转报 pec；编码端 fail fast（未知 op、count=1、block 33）；final_nack 透传 | decode(encode_smbus→encode_i2c)==x：op/addr/command/data/pec_ok 逐字段零误差；错误即字段解码不中断；to_dict 过 schema；事件全局时间有序 |
+| SMB2 | 错误注入（图路径 lock i2c→lock smbus）：PEC 字节翻转（auto）、write/read 侧 block count=33、波形截断（末笔无 STOP）、读末字节 NACK | `pec`/`block_len`/`truncated`/`nack` 错误字段各就位，缺陷不中断后续事务；字节照实呈现 |
+| SMB3 | 分层链编排：上游未锁报错、锁定回执、chained 图形状、upstream_key/指纹/注入映射继承、两层报告并存、档案 save/open 重建链（i2c_source 物化） | 全部按 ADR-027 语义成立；smbus.transaction 逐字段无损 |
 
 ## 真实样本（`tests/data/`，自本机采集目录复制的小文件）
 

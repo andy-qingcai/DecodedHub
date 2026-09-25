@@ -52,6 +52,7 @@ register_presentation(Presentation(
         ("blk_hex", _cell("blk_hex", "emmc.data")),
         ("wr_status", _cell("wr_status", "emmc.data")),
     ),
+    shared_csv_columns=("cmd_index",),  # 与 sdio 同语义共用
     preview_kinds=("emmc.cmd", "emmc.resp", "emmc.data"),
 ))
 

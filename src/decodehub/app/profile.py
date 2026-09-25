@@ -91,6 +91,59 @@ def _slug(name: str) -> str:
     return re.sub(r"[^0-9A-Za-z\u4e00-\u9fff_\-]+", "_", name).strip("_") or "profile"
 
 
+# ------------------------------------------------------- 链式锁链序（ADR-027）---
+
+def chain_lock_problems(entries: list[tuple[int, LockSpec]]) -> list[str]:
+    """链式锁（binding.upstream）的链序校验（ADR-027）；entries = (原始索引, 锁声明)。
+
+    锁清单的**列表顺序即应用顺序**（open_project / runner 逐条 lock_protocol）：
+    链式锁的上游锁必须 (a) 能在同一清单中定位（按 `{upstream}_source` 参数的
+    完整键/实例名，或同源唯一上游协议锁），(b) 位置在本锁之前。违反即在
+    声明期报出，不等应用期才炸"上游未锁定"。协议未注册（绑定时还不可知）
+    的锁在此跳过——由已知协议白名单校验负责报告。
+    """
+    from ..decode.bindings import get_binding, upstream_param
+
+    problems: list[str] = []
+    for pos, (i, lk) in enumerate(entries):
+        try:
+            binding = get_binding(lk.protocol)
+        except DecodehubError:
+            continue
+        if not binding.upstream:
+            continue
+        param = upstream_param(binding.upstream)
+        wanted = (lk.params or {}).get(param)
+        cands = [j for j, (k, c) in enumerate(entries)
+                 if j != pos and k != i and c.protocol == binding.upstream
+                 and c.source == lk.source]
+        up_pos = None
+        if wanted:
+            for j, (k, c) in enumerate(entries):
+                if j == pos or k == i or c.protocol != binding.upstream:
+                    continue
+                if wanted in (make_lock_key(c.source, c.name, c.protocol),
+                              c.name or c.protocol):
+                    up_pos = j
+                    break
+        elif len(cands) == 1:
+            up_pos = cands[0]
+        if up_pos is None:
+            hint = (f"{param}={wanted!r} 未命中清单中的上游锁" if wanted else
+                    (f"同源有 {len(cands)} 把 {binding.upstream} 锁，须用 {param} 指定"
+                     if len(cands) > 1 else
+                     f"同源未声明 {binding.upstream} 锁"))
+            problems.append(
+                f"locks[{i}]（{lk.protocol}）: 分层链上游未定位（{hint}）——"
+                f"链式锁的上游必须与它同源（ADR-027）")
+        elif up_pos > pos:
+            problems.append(
+                f"locks[{entries[pos][0]}]（{lk.protocol}）: 链序错误——依赖的上游 "
+                f"{binding.upstream} 在 locks[{entries[up_pos][0]}]，必须先声明"
+                f"（清单顺序即应用顺序，ADR-027）")
+    return problems
+
+
 # ------------------------------------------------------------ 校验（ADR-015）---
 
 def validate_profile_dict(data: dict, *, known_formats: set[str] | None = None,
@@ -151,6 +204,7 @@ def validate_profile_dict(data: dict, *, known_formats: set[str] | None = None,
         problems.append('"locks" 必须是数组')
     else:
         lock_key_pairs: list[tuple[str, str]] = []
+        chain_entries: list[tuple[int, LockSpec]] = []  # (原始索引, 结构合法的锁声明)
         for i, l in enumerate(locks):
             where = f"locks[{i}]"
             if not isinstance(l, dict):
@@ -176,12 +230,18 @@ def validate_profile_dict(data: dict, *, known_formats: set[str] | None = None,
                 problems.append(f'{where}: "name" 必须是非空字符串（锁实例名）')
             elif isinstance(name, str) and name:
                 problems += name_constraint_problems(name, where)  # Bug 6：不能含 |
-            # 锁键查重（Bug 1）：source/protocol 均合法才参与（结构问题已单独报）
+            # 锁键查重（Bug 1）与链序校验（ADR-027）：source/protocol 均合法才参与
+            # （结构问题已单独报，链语义只对结构完整的清单判定）
             if isinstance(src, str) and src and isinstance(proto, str) and proto:
+                spec = LockSpec(source=src, protocol=proto,
+                                params=l.get("params") if isinstance(l.get("params"), dict)
+                                else {},
+                                name=name if isinstance(name, str) else "")
                 lock_key_pairs.append(
-                    (make_lock_key(src, name if isinstance(name, str) else "", proto),
-                     where))
+                    (make_lock_key(src, spec.name, proto), where))
+                chain_entries.append((i, spec))
         problems += duplicate_lock_key_problems(lock_key_pairs)
+        problems += chain_lock_problems(chain_entries)
     return problems
 
 
