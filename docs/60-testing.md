@@ -121,6 +121,7 @@
 | EM15 | 逐帧独立 CRC 注入混合码流 | 错误字段诚实标注、数值全解出、解码不中断 |
 | EM16 | 同一序列 1/4/8 位解出语义一致 | 帧/块/状态跨宽度一致 |
 | E1 | 采集尾截断 | truncated 事件 + 前序完整 |
+| A429 | 往返矩阵：速率 {100k, 12.5k} × auto/显式 × 随机 label/data × SDI/SSM 边界（0/3）× gap {4,5,8} 位 × 抖动 0.1UI/间隔抖动 0.3 位；恰 4 位 gap 干净 vs 3 位欠间隔告警不断流；min_gap_bits 语义（同波形阈值 2/4/6）；parity 注入（int/list，数值照常解出、后续字干净）；抖动/钟漂扫描（±0.2UI × ≤2000ppm）；连续 24 字流有序；采集尾截断（truncated + parity_ok=False）；混两档速率（speed-mixed 告警、快档照常、慢档诚实降级）；线对双高注入（invalid-level，字不受影响）；手写线上位序锚点（label 205o MSB 先行 + LSB 先行字段 + 全 0 字 P=1，不经 encode.py）；fmt 三态注释只改呈现；模拟路径（analogify+slicer 差分对逐线切片）零误差；to_dict 过 schema；通道配置错误 fail fast | decode(encode(x))==x 零误差零告警；错误即字段解码不中断（ADR-004）；事件全局时间有序；构建期 ValueError |
 | G1 | 图级：环/类型失配/缺输入/未知参数 | 构建期拒绝（异常消息含规则名） |
 
 ## 真实样本（`tests/data/`，自本机采集目录复制的小文件）

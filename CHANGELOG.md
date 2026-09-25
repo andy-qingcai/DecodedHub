@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add passive ARINC 429 decoding (`protocols/a429`): differential bipolar RZ
+  three-state from an a_pos/a_neg digital pair, self-clocking pulse sampling,
+  gap-delimited 32-bit words (no sync word), auto 100k/12.5k speed arbitration
+  with mixed-speed warning, octal label with MSB-first wire order, odd parity,
+  and gap/parity/truncation reported as event error fields.
 - Add the decoder authoring guide (docs/44): per-file contracts, copyable
   templates, load-chain semantics, test/registration requirements, and a PR
   checklist for the folder-as-plugin workflow (ADR-026).
