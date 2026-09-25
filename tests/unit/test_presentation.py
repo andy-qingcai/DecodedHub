@@ -33,8 +33,9 @@ def test_protocol_presentations_registered_on_import():
     """
     protos = [p.protocol for p in ps.all_presentations()]
     assert protos == sorted(["uart", "i2c", "spi", "uplink", "downlink", "i3c",
-                             "avsbus", "swd", "can", "emmc", "jtag", "lin", "mdio",
-                             "onewire", "sdio", "i2s", "usb11", "ws2812"]) + ["fields"]
+                             "avsbus", "swd", "can", "emmc", "ethernet", "jtag",
+                             "lin", "mdio", "onewire", "sdio", "i2s", "usb11",
+                             "ws2812"]) + ["fields"]
     for kind, proto in [("uart.frame", "uart"), ("uart.warn", "uart"),
                         ("i2c.transfer", "i2c"), ("i2c.addr", "i2c"),
                         ("spi.word", "spi"), ("uplink.frame", "uplink"),
@@ -81,6 +82,9 @@ def test_csv_header_union_matches_current_order():
         # emmc
         "cmd_index", "arg", "resp_word", "bus_width", "blk_bytes", "blk_hex",
         "wr_status",
+        # ethernet
+        "dst_mac", "src_mac", "etype", "vid", "llc", "frame_len", "padded",
+        "eth_data_hex",
         # i2c
         "read", "data_bytes", "acks",
         # i2s（word_bits 与 spi 共用，在此首现）
@@ -158,6 +162,7 @@ def test_all_preview_kinds_union_contains_downlink():
     assert kinds[:-1] == ("avsbus.frame", "avsbus.warn", "avsbus.resync",
                           "can.frame",
                           "downlink.packet", "emmc.cmd", "emmc.resp", "emmc.data",
+                          "ethernet.frame",
                           "i2c.transfer", "i2c.addr",
                           "i2s.word",
                           "i3c.transfer", "i3c.addr", "i3c.ccc", "i3c.daa",
