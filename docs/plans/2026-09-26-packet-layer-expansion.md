@@ -1,17 +1,18 @@
-# 报文层协议扩展 · 多 Agent 统筹实施计划（2026-09-26）
+# 报文层协议扩展 · 多 Agent 统筹实施计划（2026-09-26，避让版 r2）
 
 > **执行方式：** 本计划由统筹者（orchestrator）派发多个子 agent 并行执行；每个子 agent
-> 在**独立 git worktree** 内工作（用户硬性要求）。步骤用 checkbox（`- [ ]`）跟踪。
-> 各 agent 只读「全局约束」+「自己的任务简报」两节即可，其余章节是统筹者的编排信息。
+> 在**独立 git worktree** 内工作（用户硬性要求）。各 agent 只读「全局约束」+
+> 「自己的任务简报」两节即可，其余章节是统筹者的编排信息。
 
-**Goal:** 用 4 个报文层协议场景（USB / Ethernet / MDIO / TCP-IP 分层链）验证 DecodeHub
-解码引擎的设计成熟度：能否覆盖绝大多数报文协议形状、架构是否保持清晰；凡引擎 hold
-不住之处，**优先优化引擎**，最终要求所有报文都能经引擎解析出来。
+**Goal:** 用报文层协议场景（Ethernet / ARINC 429 / TCP-IP 分层链 / SMBus 分层链）验证
+DecodeHub 解码引擎的设计成熟度：能否覆盖绝大多数报文协议形状、架构是否保持清晰；
+凡引擎 hold 不住之处，**优先优化引擎**，最终要求所有报文都能经引擎解析出来。
 
-**Architecture:** 全部新协议走 ADR-026「一协议一目录」插件路径；TCP/IP 需要的
+**Architecture:** 全部新协议走 ADR-026「一协议一目录」插件路径；TCP/IP 与 SMBus 需要的
 「协议消费另一协议事件」分层链能力是**已知引擎缺口**（`build_lock_graph` 仅有
 digital / sliced / analog_direct / fan-in 四种图形状），由独立的核心升级任务先行补齐
-（ADR-027），协议任务再在其上构建。
+（ADR-027），两个链式协议任务再在其上构建，同时验证该机制的**通用性**（两条不同
+上游链：ethernet→ipv4→tcp/udp 与 i2c→smbus）。
 
 **Tech Stack:** Python ≥3.11 · numpy/scipy · pytest（属性/往返测试）· matplotlib（render）。
 
@@ -22,23 +23,26 @@ ADR-014 · ADR-016 · ADR-004（错误即事件字段）· ADR-005（跳变驱�
 ## Global Constraints（每个子 agent 都必须遵守）
 
 - **工作目录**：只在分配给自己的 worktree 内改动文件；`git add/commit` 也在该 worktree。
-  绝对路径见各任务简报。禁止触碰其他 worktree。
+  绝对路径见各任务简报。**禁止触碰其他 worktree**（仓库里还有多个并行会话的
+  worktree：feat-lin / feat-mdio / feat-onewire / feat-sent / feat-usb11 / feat-ws2812，
+  同样一概不碰）。
 - **测试命令**（共享 venv 已验证，conftest 会把本 worktree 的 `src/` 插到 sys.path 最前）：
   ```bash
   cd <你的worktree> && /Users/andylos/mcp_gen/decoded_all_in_one/.venv/bin/python -m pytest
   ```
-  **禁止 `pip install` / 改动 `.venv` / 升级依赖**（pyproject 依赖不得增删）。
+  **禁止 `pip install` / 改动 `.venv` / 增删 pyproject 依赖**。
 - **协议 agent 的零侵入约束（ADR-026）**：只允许新增/修改——
   1. `src/decodehub/decode/protocols/<你的协议>/`（本目录即全部）；
   2. `tests/property/test_<proto>_roundtrip.py`（及确需的 `tests/integration/test_<proto>*.py`）；
   3. `docs/60-testing.md` 往返矩阵**末尾**追加一行（减少合并冲突）；
   4. `CHANGELOG.md` 顶部 Unreleased 段加一行；
-  5. `docs/assessments/2026-09-26-<proto>-parser-fit.md`（解析器适配度报告，见下）。
+  5. `docs/assessments/2026-09-26-<proto>-parser-fit.md`（解析器适配度报告，见 §1.4）。
   **禁止**改动 `src/decodehub/decode/` 下引擎文件（graph/bindings/contracts/nodes/…）
   与任何**既有**协议目录、render/、app/、mcp_server/。
 - **引擎不足时的处理协议**（重要）：在协议目录内用最小 workaround 实现解码；同时在
   适配度报告里写清「现象 → 根因 → 建议的引擎级改动（含 API 草案）」。**不许自行改引擎**
-  （多个 agent 并行，引擎冲突由统筹者统一裁决）。
+  （多 agent 并行，引擎改动由统筹者统一裁决）；**链式协议 agent（E/F）发现引擎机制缺陷
+  时同样只报告不改引擎**，统筹者会派发引擎修复。
 - **命名铁律**：目录名 = 协议名 = `PLUGIN.protocol` = `binding.protocol` =
   `present.protocol` = payload 注册的 `family` = kind 前缀。事件 kind 一律
   `<proto>.<名>`；解码错误是事件 `errors` 字段而非异常（ADR-004）；解码算法跳变驱动、
@@ -46,8 +50,8 @@ ADR-014 · ADR-016 · ADR-004（错误即事件字段）· ADR-005（跳变驱�
 - **必备件**：`__init__.py`（PLUGIN + 导入顺序 decode→binding→present→payload→encode）、
   decode.py、events.py、encode.py、binding.py、present.py、README.md（六小节）、
   payload.py（按需）。`tests/unit/test_plugin_contracts.py` 必须过。
-- **诚实不支持**：超出范围的能力（如 USB HS、Ethernet 100BASE-TX、IPv6）显式发
-  unsupported/告警事件或在 README 声明，不得臆测解析（i3c 先例）。
+- **诚实不支持**：超出范围的能力显式发 unsupported/告警事件或在 README 声明，
+  不得臆测解析（i3c 先例）。
 - **提交规范**：小步提交，`feat(decode): …` / `test(decode): …` / `docs(decode): …`。
 - **完工自检**（对照 docs/44 §5 验收清单）：`pytest` 全绿；`python -c "import decodehub.decode"`
   无启动期错误；`capabilities.protocol_catalog()` 出现新协议；事件 `to_dict()` 过 schema。
@@ -58,43 +62,39 @@ ADR-014 · ADR-016 · ADR-004（错误即事件字段）· ADR-005（跳变驱�
 
 ## 1. 背景与选型
 
-### 1.1 现状（main @ f6d7f31）
+### 1.1 现状（main @ fec2d9a）
 
 已有 13 个协议插件：uart / i2c / spi / i3c / avsbus / uplink / downlink / swd / jtag /
 can(含 FD) / i2s / sdio / emmc。基线测试 **556 passed, 7 skipped**。
 解码引擎四类图形状：digital / sliced / analog_direct / fan-in（锚定扇入）。
 事件粒度双轨先例：i2c（细粒度 + transfer 汇总）；payload 提取先例：can/uart/spi 等。
 
-### 1.2 报文层候选全景
+### 1.2 并行会话避让（重要）
 
-| 候选 | 报文层形态 | 引擎压力轴 | 本轮 |
-|---|---|---|---|
-| **USB 2.0 LS/FS** | NRZI+位填充的分组总线 | 多通道差分、位级同步/去填充、PID 分类、CRC5/16、事务级聚合 | ✅ A |
-| **Ethernet 10BASE-T** | Manchester 双相编码 MAC 帧 | 无时钟双相线码（新轴）、帧定界、FCS-32、字节 payload 提取 | ✅ B |
-| **MDIO Clause 22/45** | 时钟同步管理帧 | 2 线同步采样、turnaround 三态、clause 自动识别 | ✅ C |
-| **TCP/IP 分层链** | Ethernet→IPv4→TCP/UDP | **跨协议事件链（引擎新形状）**、逐层校验和、端口分路 | ✅ E（依赖 D+B） |
-| 引擎升级：分层链 | — | events→events 节点、链式锁定编排 | ✅ D（先行） |
-| LIN 2.x | UART 帧+增强校验 | break 检测、classic/enhanced checksum | 下轮 |
-| SMBus/PMBus | I2C 之上应用层 | 第二条分层链消费路线（验证 D 的通用性） | 下轮 |
-| 1-Wire | 单线时隙 | 时间片型无时钟协议 | 下轮 |
-| Modbus RTU / ARINC 429 / MIL-1553 / SPDIF | 各形态 | 广度 | 下轮 |
+仓库中已存在**其他会话**创建的 6 个 worktree（基于旧 main f6d7f31，与本章任务无关，
+一律不碰）：`feat-lin-decoder` / `feat-mdio-decoder` / `feat-onewire-decoder` /
+`feat-sent-decoder` / `feat-usb11-decoder` / `feat-ws2812-decoder`。
 
-选型理由：A/B/C 覆盖三种互不相同的物理层形状且都无需引擎改动（验证「一协议一目录」
-零侵入承诺的真实边界）；E 是分层解析的试金石，**预期能击穿引擎**，正好落实「hold 不住
-就优先优化解析器」的要求；D 是它的前置引擎升级。
+据此本轮选题**排除**：USB（LS/FS）、MDIO、LIN、1-Wire、SENT、WS2812——
+避免与并行开发撞车。
 
-### 1.3 Worktree / 分支布局（全部基于 main）
+### 1.3 本轮任务与 worktree 布局（全部基于 main）
 
 | worktree（`.worktrees/` 下） | 分支 | 基于 | 任务 |
 |---|---|---|---|
-| `core-layered-decode` | `core/layered-decode` | main | D 引擎分层链 |
-| `feat-usb-decoder` | `feat/usb-decoder` | main | A USB |
-| `feat-ethernet-decoder` | `feat/ethernet-decoder` | main | B Ethernet |
-| `feat-mdio-decoder` | `feat/mdio-decoder` | main | C MDIO |
-| `feat-tcpip-decode` | `feat/tcpip-decode` | main（并入 D+B 后重建） | E TCP/IP |
+| `core-layered-decode` | `core/layered-decode` | main | D 引擎分层链（先行） |
+| `feat-ethernet-decoder` | `feat/ethernet-decoder` | main | B Ethernet 10BASE-T |
+| `feat-arinc429-decoder` | `feat/arinc429-decoder` | main | C ARINC 429 |
+| `feat-tcpip-decode` | `feat/tcpip-decode` | main（并入 D+B 后创建） | E IPv4/TCP/UDP 链 |
+| `feat-smbus-decode` | `feat/smbus-decode` | main（并入 D 后创建） | F SMBus over I2C 链 |
 
-**合并顺序（统筹者执行）**：D → B → A → C → E；`docs/60-testing.md` 矩阵行与
-`CHANGELOG.md` 的文本冲突由统筹者逐个裁决。每步合并后在 main 跑全量 pytest。
+选型理由：B 是无时钟双相线码（新轴）+ FCS + 字节 payload 提取；C 是 **gap 定界、无同步
+字**的固定字长报文（又一个新轴：帧边界靠静默间隔而非前导码）；D 补齐分层链引擎缺口；
+E/F 在 D 上构建**两条互不相同上游**的链，正面检验分层机制的通用性与架构清晰度。
+
+**合并顺序（统筹者执行）**：D → B → {E ∥ F 并行开发} → 依次合并 E、F；
+`docs/60-testing.md` 矩阵行与 `CHANGELOG.md` 的文本冲突由统筹者逐个裁决，
+每步合并后在 main 跑全量 pytest。
 
 ### 1.4 适配度报告（每个 agent 必交）
 
@@ -107,44 +107,10 @@ can(含 FD) / i2s / sdio / emmc。基线测试 **556 passed, 7 skipped**。
 
 ## 2. 任务简报
 
-### 任务 A：USB 2.0 Low/Full-Speed 被动解码器（`protocols/usb`）
-
-**worktree**: `.worktrees/feat-usb-decoder`（分支 `feat/usb-decoder`）
-
-**范围**：从 D+/D− 数字差分对被动解码 USB 2.0 低速/全速包。不做高速（480M，
-480MHz 级边沿超出跳变 IR 语义，README 声明 unsupported）。
-
-物理层与符号：
-- 差分状态 J/K：FS 时 J = D+高/D−低，LS 极性相反；SE0 = 双低，SE1 非法（错误事件）。
-- NRZI 解码 + **位去填充**（6 个连续 1 后自动删 0；`bit_stuff` 错误注入可检）。
-- SYNC：FS `00000001`（KJKJKJKK），LS 同 pattern；EOP：SE0 ≥ 2 bit 后回 J。
-- 复位：SE0 持续 > 2.5 µs（LS > 50 µs 用参数下限区分）→ `usb.reset` 事件。
-
-包层（PID 低 4 位 = 高 4 位取反，不符 → `errors=["pid"]`）：
-- Token：IN/OUT/SETUP（ADDR7+ENDP4+CRC5）、SOF（帧号 11bit+CRC5）→ `usb.token` / `usb.sof`。
-- Data：DATA0/DATA1（CRC16，payload 0..1023）→ `usb.data`；DATA2/MDATA → `usb.unsupported`。
-- Handshake：ACK/NAK/STALL/NYET → `usb.handshake`；PRE/PING/SPLIT → `usb.unsupported`。
-- **事务级汇总**（i2c.transfer 先例）：`usb.transaction` = token +（可选 data）+ handshake
-  聚合事件，含 addr/endp/方向/握手结果/data 长度/CRC 结果。
-
-事件字段参考 `CanEvent` 风格（单类多 kind 亦可）。错误码：`pid / crc5 / crc16 /
-bitstuff / se1 / truncated / se0_glitch`，README 成表。
-
-参数（`PARAMS`，全部带 doc）：`dp`、`dm`（角色名建议 `dp`/`dm`，可缺省 dm→由 dp 单线推）、
-`speed: auto/fs/ls`（auto 依 SYNC 后 EOP 的 J 极性仲裁）、`bit_stuff: bool=True`。
-
-encode.py：`encode_usb(transactions, *, speed="fs", jitter_ui=0, drift_ppm=0,
-bitstuff_error_at=None, crc_error_at=None, idle_bits=2.0) -> DigitalWave(dp,dm)`。
-transactions 为结构化事务列表（token 类型/addr/endp/data bytes/handshake）。
-
-测试：往返矩阵（FS/LS × token/data/handshake × payload 0/8/64/1023 随机字节，边界
-0x00/0x55/0xAA/0xFF）；位填充边界（恰好 6 个 1）；CRC5/16 错误注入检出且不中断；
-truncated 恢复；跨包连续事务流。参考阅读顺序：`protocols/uart`（锚定采样）→
-`protocols/can`（位级+CRC+单类多 kind）→ `protocols/i2c`（双粒度事件）。
-
 ### 任务 B：Ethernet 10BASE-T 解码器（`protocols/ethernet`）
 
-**worktree**: `.worktrees/feat-ethernet-decoder`（分支 `feat/ethernet-decoder`）
+**worktree**: `/Users/andylos/mcp_gen/decoded_all_in_one/.worktrees/feat-ethernet-decoder`
+（分支 `feat/ethernet-decoder`）
 
 **范围**：从 TD+/TD− 数字差分对被动解码 10BASE-T Manchester 编码的 MAC 帧。
 100BASE-TX（4B/5B+MLT-3）README 声明 unsupported。
@@ -154,7 +120,7 @@ truncated 恢复；跨包连续事务流。参考阅读顺序：`protocols/uart`
   IEEE 802.3 惯例并**在 README 写明所选约定**（编码器/解码器自洽即可，往返测试兜底）。
 - 前导码 7×0x55 + SFD 0xD5 定界；帧间最小间隔 96 bit（IFG，可作帧边界恢复点）。
 
-MAC 帧解析（`ethernet.frame` 事件，双粒度可只此一级）：
+MAC 帧解析（`ethernet.frame` 事件）：
 - dst(6)/src(6)/Type-or-Length(2)：≥0x0600 → EtherType（0x0800 IPv4、0x0806 ARP、
   0x8100 VLAN 单 tag 透传并标记字段）；≤1500 → 长度 + LLC（标记 `llc: bool`）。
 - payload 46..1500（不足 46 的填充诚实记录 `padded: bool`）；FCS-4 = CRC-32 校验
@@ -162,7 +128,7 @@ MAC 帧解析（`ethernet.frame` 事件，双粒度可只此一级）：
 - 异常帧：runt（<64B）、giant/oversize、对齐错（非整字节）→ errors 字段，解码不中断。
 
 **payload 提取是硬要求**：frame 事件携带 payload 字节；`payload.py` 注册提取器
-（ADR-016）——这是后续 TCP/IP 分层链的挂载点。
+（ADR-016）——这是后续 TCP/IP 分层链的挂载点（上游）。
 
 参数：`tdp`、`tdm` 角色；`speed=10m`（enum，仅 10m，doc 说明其余 unsupported）。
 
@@ -174,34 +140,44 @@ fcs_error_at=None, runt_at=None) -> DigitalWave(tdp,tdm)`；frames 元素
 runt/giant/对齐错误；IFG 扰动；preamble 缺损同步恢复。参考：`protocols/can`
 （CRC 与帧恢复）+ `protocols/i2s`（双通道差分取样惯例）。
 
-### 任务 C：MDIO Clause 22/45 解码器（`protocols/mdio`）
+### 任务 C：ARINC 429 解码器（`protocols/a429`）
 
-**worktree**: `.worktrees/feat-mdio-decoder`（分支 `feat/mdio-decoder`）
+**worktree**: `/Users/andylos/mcp_gen/decoded_all_in_one/.worktrees/feat-arinc429-decoder`
+（分支 `feat/arinc429-decoder`；目录名/协议名/kind 前缀统一用 `a429`，呈现中文名
+"ARINC 429"）
 
-**范围**：MDC/MDIO 两线管理接口（IEEE 802.3 Clause 22 & 45），以太网 PHY 寄存器
-读写的报文层。时钟同步采样（spi/avsbus 先例），2 线数字路径。
+**范围**：航空电子 ARINC 429 总线（差分双极性 RZ 三态，32 位定长字，**无同步字、
+靠字间隔 gap 定界**）。单源单向广播（point-to-point），被动解码收发对即可。
 
-帧结构：
-- Clause 22：Preamble(≥32×1) + ST=`01` + OP(read=`10`/write=`01`) + PHYAD(5) +
-  REGAD(5) + TA（read 为 Z0——数字捕获中建模为 2 bit，第 2 bit=0 校验）+ Data(16)。
-- Clause 45：ST=`00` + OP(addr=`00`/write=`01`/read=`10`/post-inc-read=`11`) +
-  PRTAD(5)+DEVTYPE(5)（地址操作）或 PRTAD(5)+TA+Data(16)（数据操作）。
-- `clause: auto/c22/c45` 参数：auto 按 ST 位判定；preamble 计数不足 → `errors=["preamble"]`
-  （可配 `min_preamble`，默认 32）；TA 非法 → `errors=["ta"]`；截断 → `truncated`。
+物理层与定界：
+- 差分双极性 RZ：每位前半 = HI（1）/ LO（0）/ NULL，后半恒 NULL；从两线差分恢复
+  三态位流（a_pos/a_neg 两通道；同相为 1、反相为 0、双低为 NULL）。
+- 位速率 100 kbps / 12.5 kbps 两档，`speed: auto/100k/12.5k`（auto 依位周期聚类仲裁，
+  混两档时告警事件）。跳变驱动采样，位时钟锚定推进（uart 先例）。
+- **gap 定界**：字间隔 ≥ `min_gap_bits`（默认 4）位时间即字边界；字内必须连续 32 位，
+  位周期偏差超容差 → `errors=["gap_violation"]`；不足 32 位遇 gap → `truncated`。
 
-事件：`mdio.frame`（clause/op/phy/dev/reg/data/value 字段），或单类多 kind（自选，
-README 说明）。无 payload 提取需求则不建 payload.py（i3c/avsbus 先例）。
+字段解析（每字 `a429.word` 事件；或单类多 kind，CAN 先例，README 说明）：
+- label：bit1–8，**线上位序与其余字段相反**（label 高位先传）——解码器必须处理该反转，
+  并按 429 惯例以**八进制**呈现（如 `205o`）。
+- SDI（bit9–10）、data（bit11–29 原始 19 位，`fmt: bnr/bcd/raw` 参数只影响呈现注释）、
+  SSM（bit30–31）、P（bit32，**奇校验**：全字 1 的个数为奇；不符 → `errors=["parity"]`）。
 
-encode.py：`encode_mdio(ops, *, clause=22, preamble_len=32, jitter_ui=0,
-ta_error_at=None) -> DigitalWave(mdc,mdio)`。
+参数：`apos`、`aneg` 角色；`speed`；`min_gap_bits: int=4`；`fmt: bnr/bcd/raw=bnr`。
 
-测试：往返矩阵（c22 read/write × c45 addr/write/read/post-inc × 随机地址与数据）；
-preamble 边界（恰好 32 / 31）；TA 错误检出；连续背靠背操作；MDC 占空比扰动。
-参考：`protocols/spi`（时钟同步 + require_any 角色）、`protocols/avsbus`。
+encode.py：`encode_a429(words, *, speed="100k", min_gap_bits=4, jitter_ui=0,
+drift_ppm=0, parity_error_at=None, gap_jitter_bits=0.0) -> DigitalWave(apos,aneg)`；
+words 元素 (label, sdi, data, ssm)。
+
+测试：往返矩阵（两档速率 × 随机 label/data × SDI/SSM 边界值）；gap 边界（恰 4 位 vs
+3 位误判）；parity 错误检出且不中断；速率漂移/抖动容差；连续字流。无 payload 提取
+需求可不建 payload.py（i3c/avsbus 先例）。参考：`protocols/uart`（锚定采样+帧恢复）、
+`protocols/can`（位级 + 单类多 kind）、`protocols/i2s`（双通道差分）。
 
 ### 任务 D：引擎升级——分层解码链（`core/layered-decode`）
 
-**worktree**: `.worktrees/core-layered-decode`（分支 `core/layered-decode`）
+**worktree**: `/Users/andylos/mcp_gen/decoded_all_in_one/.worktrees/core-layered-decode`
+（分支 `core/layered-decode`）
 **本任务允许改引擎**（这正是「解析器 hold 不住优先优化解析器」的落实）：
 `src/decodehub/decode/{bindings.py,graph.py,capabilities.py,presentation.py,events.py,
 plugins.py}`、`src/decodehub/app/{services.py,session.py,config.py,profile.py,
@@ -240,9 +216,8 @@ fan-in 四种图形状。不存在「解码节点以**另一协议的事件流�
 
 ### 任务 E：TCP/IP 分层链（`protocols/ipv4` + `protocols/tcp` + `protocols/udp`）
 
-**worktree**: `.worktrees/feat-tcpip-decode`（分支 `feat/tcpip-decode`）
-**前置**：仅可在「core/layered-decode 与 feat/ethernet-decoder 已并入 main 之后」开工
-（统筹者会先建好该 worktree 并说明基线）。
+**worktree**: `/Users/andylos/mcp_gen/decoded_all_in_one/.worktrees/feat-tcpip-decode`
+（分支 `feat/tcpip-decode`；round-2，由统筹者在 D+B 并入 main 后创建并通知开工）
 
 **范围**：在 ADR-027 链式机制上实现三个协议目录，构成
 `ethernet → ipv4 → {tcp, udp}` 分层链（跨协议私有导入仍禁止；事件耦合只经事件字段）。
@@ -273,27 +248,56 @@ encode.py：各目录内 `encode_ipv4(packets, ...)` / `encode_tcp(segments, ...
 且计数可见）。属性往返测试 `tests/property/test_tcpip_roundtrip.py` 覆盖三目录
 （字节层即可，不必全链）。
 
-参考阅读顺序：`core/layered-decode` 合并后的 ADR-027 与 `bindings.py`（新机制）→
-`protocols/ethernet`（payload 事件约定）→ `protocols/can`（CRC/错误注入测试风格）。
+参考阅读顺序：ADR-027 与合并后的 `bindings.py`（新机制）→ `protocols/ethernet`
+（payload 事件约定）→ `protocols/can`（CRC/错误注入测试风格）。
+
+### 任务 F：SMBus over I2C 分层链（`protocols/smbus`）
+
+**worktree**: `/Users/andylos/mcp_gen/decoded_all_in_one/.worktrees/feat-smbus-decode`
+（分支 `feat/smbus-decode`；round-2，由统筹者在 D 并入 main 后创建并通知开工）
+
+**范围**：SMBus 2.0 常用命令子集，作为 ADR-027 机制的**第二条上游链**（i2c → smbus），
+验证分层引擎的通用性（与 E 的 eth→ipv4 链互为独立证据）。
+
+- **smbus**（`smbus_decode`，`in: events`，upstream=i2c）：
+  消费 `i2c.transfer` 事件（address/read/data_bytes/acks 字段），识别操作类型：
+  Byte Write/Read、Byte Data、Word Data（低字节在前）、Process Call（写 2 读 2）、
+  Block Write/Read（count 字节 N + N 字节，N≤32；>32 → `errors=["block_len"]`）。
+  首字节为 command；`pec: auto/on/off` 参数（auto：尾部 CRC-8 poly 0x07 校验通过
+  即视为 PEC 存在；不符 → `errors=["pec"]`）；nack 经 acks 字段透传
+  （`errors=["nack"]`）；数据不足 → `truncated`。
+- 事件：`smbus.transaction`（op/addr/command/data/pec_ok 字段）；payload.py 注册
+  （提取 data 字段字节）。
+- encode.py：`encode_smbus(transactions, *, pec=True, ...) -> list[i2c 事务]`——产出
+  i2c 事务结构，测试里经 `protocols.i2c.encode` 公开 API 合成波形，再走**图路径**
+  （lock i2c → lock smbus）解码往返。属性测试 `tests/property/test_smbus_roundtrip.py`。
+- PEC 校验只依赖事件内字节（i2c.transfer 的 addr+data），无法拿到 wire 级细节时如实
+  声明假设（README）。
+
+参考阅读顺序：ADR-027 与合并后的 `bindings.py` → `protocols/i2c`（events/payload 与
+encode 签名）→ `protocols/can`（测试风格）。
 
 ---
 
 ## 3. 统筹者的集成流程（子 agent 不执行）
 
-- [ ] round-1 并行派发 A/B/C/D；收货后逐个核验：验收清单 + 适配度报告 + commit 列表
+- [ ] round-1 并行派发 B/C/D；收货后逐个核验：验收清单 + 适配度报告 + commit 列表
 - [ ] 合并 `core/layered-decode` → main，全量 pytest
 - [ ] 合并 `feat/ethernet-decoder` → main，全量 pytest
-- [ ] 建 `feat-tcpip-decode` worktree（分支自新 main），派发任务 E
-- [ ] 合并 `feat/usb-decoder`、`feat/mdio-decoder` → main（矩阵行/CHANGELOG 冲突裁决）
-- [ ] 合并 `feat/tcpip-decode` → main，全量 pytest + `decodehub validate` 样例
+- [ ] 建 `feat-tcpip-decode`、`feat-smbus-decode` 两个 worktree（分支自新 main），
+      派发任务 E、F 并行
+- [ ] 合并 `feat/arinc429-decoder` → main（矩阵行/CHANGELOG 冲突裁决）
+- [ ] 依次合并 E、F → main，每步全量 pytest + `decodehub validate` 样例
 - [ ] 汇总各份适配度报告，输出「解析器成熟度评估」给用户；遗留缺口列入选型表下轮
 
 ## 4. 风险与裁决预案
 
 | 风险 | 预案 |
 |---|---|
-| 多 agent 同时想改引擎 | 已用「报告不改引擎」约束隔离；缺口统一由 D 或收尾轮实现 |
+| 并行会话同仓开发（6 个外来 worktree） | 选题已避让；一律不碰其 worktree；合并时 docs 文本冲突逐个裁决 |
+| 多 agent 同时想改引擎 | 协议 agent「报告不改引擎」；引擎改动集中在 D（及必要的 D 修复轮） |
+| D 的链式机制被 E/F 发现缺陷 | E/F 只报告；统筹者派发聚焦引擎修复，E/F rebase 续作 |
 | docs/60-testing.md 与 CHANGELOG 合并冲突 | 文本级冲突，统筹者逐个手工裁决 |
-| USB LS/FS auto 仲裁歧义 | 参数允许显式 speed=fs/ls 兜底，auto 仲裁规则写 README |
+| ARINC 429 gap 定界与速率仲裁歧义 | 参数显式 speed 兜底；auto 仲裁规则与容差写 README |
 | Manchester 极性约定流派 | 编码器/解码器自洽 + README 声明所选惯例即可（被动解码本就需标定） |
 | 链式锁定的序列化复杂度超预期 | D 可收敛为「链式锁只允许显式声明于 toml/profile，MCP 内自动建链」最小语义，ADR 记录取舍 |
