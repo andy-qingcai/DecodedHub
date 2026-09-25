@@ -110,6 +110,50 @@ def test_duplicate_registration_raises(clean_registry):
         register_presentation(Presentation(protocol="custom", kind_cn={}))
 
 
+def test_cross_family_column_collision_raises(clean_registry):
+    """跨族 CSV 列撞名在注册期报错（先到先得静默让位已废除——docs/44 附A 头号坑）。"""
+    register_presentation(Presentation(
+        protocol="custom", kind_cn={},
+        csv_columns=(("unique_a", lambda ev: 1),)))
+    with pytest.raises(ValueError, match="撞名"):
+        register_presentation(Presentation(
+            protocol="other", kind_cn={},
+            csv_columns=(("unique_a", lambda ev: 2),)))          # 与 custom 撞名
+    with pytest.raises(ValueError, match="撞名"):
+        register_presentation(Presentation(
+            protocol="third", kind_cn={},
+            csv_columns=(("value_or_address", lambda ev: 3),)))  # 与既有族 uart 撞名
+
+
+def test_same_semantics_shared_column_declared_passes(clean_registry):
+    """同语义共用列经 shared_csv_columns 显式声明后合法；并集内仍只占一列。"""
+    register_presentation(Presentation(
+        protocol="custom", kind_cn={},
+        csv_columns=(("value_or_address", lambda ev: 1),),
+        shared_csv_columns=("value_or_address",)))
+    register_presentation(Presentation(
+        protocol="other", kind_cn={},
+        csv_columns=(("other_unique", lambda ev: 2),
+                     ("value_or_address", lambda ev: 3)),
+        shared_csv_columns=("value_or_address",)))
+    cols = _csv_union_columns()
+    assert cols.count("value_or_address") == 1  # 并集内仍只占一列（首现位次）
+    assert "other_unique" in cols
+    with pytest.raises(ValueError, match="撞名"):  # 未声明的再撞名依旧报错
+        register_presentation(Presentation(
+            protocol="third", kind_cn={},
+            csv_columns=(("value_or_address", lambda ev: 4),)))
+
+
+def test_shared_declaration_must_cover_own_columns(clean_registry):
+    """shared_csv_columns 声明不属于本族 csv_columns 的列 → ValueError（防手误）。"""
+    with pytest.raises(ValueError, match="shared_csv_columns"):
+        register_presentation(Presentation(
+            protocol="custom", kind_cn={},
+            csv_columns=(("unique_b", lambda ev: 1),),
+            shared_csv_columns=("not_declared",)))
+
+
 def test_markdown_registered_and_fallback():
     """注册 kind → 中文名 + 内容列；未注册 kind → 原文 + label（现状 fallback）。"""
     evs = [
