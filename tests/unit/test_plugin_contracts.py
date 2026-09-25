@@ -17,7 +17,7 @@ def test_all_existing_protocols_load_through_descriptors() -> None:
     # 目录扫描按协议名字典序发现（ADR-026：确定序，跨平台一致）
     assert [item.protocol for item in plugins.load_plugins()] == sorted(
         ["uart", "i2c", "spi", "uplink", "downlink", "i3c", "avsbus", "swd", "can",
-         "emmc", "jtag", "lin", "mdio", "onewire", "sdio", "i2s"]
+         "emmc", "jtag", "lin", "mdio", "onewire", "sdio", "i2s", "usb11", "ws2812"]
     )
 
 

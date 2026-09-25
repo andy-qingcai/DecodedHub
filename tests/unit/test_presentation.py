@@ -34,7 +34,7 @@ def test_protocol_presentations_registered_on_import():
     protos = [p.protocol for p in ps.all_presentations()]
     assert protos == sorted(["uart", "i2c", "spi", "uplink", "downlink", "i3c",
                              "avsbus", "swd", "can", "emmc", "jtag", "lin", "mdio",
-                             "onewire", "sdio", "i2s"]) + ["fields"]
+                             "onewire", "sdio", "i2s", "usb11", "ws2812"]) + ["fields"]
     for kind, proto in [("uart.frame", "uart"), ("uart.warn", "uart"),
                         ("i2c.transfer", "i2c"), ("i2c.addr", "i2c"),
                         ("spi.word", "spi"), ("uplink.frame", "uplink"),
@@ -104,6 +104,11 @@ def test_csv_header_union_matches_current_order():
         "apndp", "rnw", "addr", "ack", "data",
         # uplink
         "pream_ok",
+        # usb11（usb_ 前缀，全并集独特）
+        "usb_pid", "usb_addr", "usb_endp", "usb_frame", "usb_data", "usb_crc",
+        # ws2812
+        "ws2812_index", "ws2812_r", "ws2812_g", "ws2812_b", "ws2812_w",
+        "ws2812_bits",
         # fields 恒在尾（ADR-016）
         "fields", "source_kind", "spec",
     ]
@@ -164,7 +169,10 @@ def test_all_preview_kinds_union_contains_downlink():
                           "spi.transfer", "spi.word",
                           "swd.transfer", "swd.reset",
                           "uart.frame",
-                          "uplink.frame")
+                          "uplink.frame",
+                          "usb11.token", "usb11.sof", "usb11.data",
+                          "usb11.handshake",
+                          "ws2812.pixel")
     assert kinds[-1] == "fields.split"
 
 
