@@ -34,7 +34,8 @@ def test_protocol_presentations_registered_on_import():
     protos = [p.protocol for p in ps.all_presentations()]
     assert protos == sorted(["uart", "i2c", "spi", "uplink", "downlink", "i3c",
                              "avsbus", "swd", "can", "emmc", "jtag", "lin", "mdio",
-                             "onewire", "sdio", "i2s", "usb11", "ws2812"]) + ["fields"]
+                             "onewire", "sdio", "sent", "i2s", "usb11",
+                             "ws2812"]) + ["fields"]
     for kind, proto in [("uart.frame", "uart"), ("uart.warn", "uart"),
                         ("i2c.transfer", "i2c"), ("i2c.addr", "i2c"),
                         ("spi.word", "spi"), ("uplink.frame", "uplink"),
@@ -98,6 +99,9 @@ def test_csv_header_union_matches_current_order():
         "onewire_dir", "onewire_value", "onewire_rom", "onewire_presence",
         # sdio（cmd_index 与 emmc 共用，归先注册的 emmc；argument 在此首现）
         "argument", "resp_type", "rca", "flags", "crc_ok", "payload_hex",
+        # sent（全列 sent_ 前缀，全并集独特）
+        "sent_status", "sent_data24", "sent_crc", "sent_crc_ok", "sent_pause",
+        "sent_nib", "sent_ticks",
         # spi
         "mosi", "miso",
         # swd
@@ -166,6 +170,7 @@ def test_all_preview_kinds_union_contains_downlink():
                           "mdio.transfer",
                           "onewire.reset", "onewire.byte", "onewire.rom",
                           "sdio.command", "sdio.response",
+                          "sent.frame",
                           "spi.transfer", "spi.word",
                           "swd.transfer", "swd.reset",
                           "uart.frame",
