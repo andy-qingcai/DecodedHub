@@ -134,6 +134,9 @@
 | ET9 | 抖动 0.05–0.15 UI × 钟差 {0,±2%,8k,−15k ppm} × 5 组 | 锚定采样逐位重锚吸收，字段零误差 |
 | ET10 | 配置错误：speed 非 10m / 通道缺失 / TD+==TD− / 长度域与 payload 不一致 / preamble 非字节对齐 | 构建期 ValueError（fail fast） |
 | ET11 | 探头极性对调（TD+/TD− 互换解码） | 位流取反 → SFD/FCS 诚实失配（不误报成功），不崩溃 |
+| SMB1 | 随机矩阵 ×3 种子：全操作词表（Send/Receive Byte、Write/Read Byte、Word、Process Call、Block W/R count 2..32）× pec on/off × 随机 addr/command/data（掺 0x00/0xFF/0x55/0xAA 形态）× freq {50k,100k,400k}；歧义锚点：block_read(count=3) 带 PEC 判别可还原、无 PEC 按固定形状优先（process_call）；auto 探测 pec_ok / 无 PEC 流量零误报 / 翻转报 pec；编码端 fail fast（未知 op、count=1、block 33）；final_nack 透传 | decode(encode_smbus→encode_i2c)==x：op/addr/command/data/pec_ok 逐字段零误差；错误即字段解码不中断；to_dict 过 schema；事件全局时间有序 |
+| SMB2 | 错误注入（图路径 lock i2c→lock smbus）：PEC 字节翻转（auto）、write/read 侧 block count=33、波形截断（末笔无 STOP）、读末字节 NACK | `pec`/`block_len`/`truncated`/`nack` 错误字段各就位，缺陷不中断后续事务；字节照实呈现 |
+| SMB3 | 分层链编排：上游未锁报错、锁定回执、chained 图形状、upstream_key/指纹/注入映射继承、两层报告并存、档案 save/open 重建链（i2c_source 物化） | 全部按 ADR-027 语义成立；smbus.transaction 逐字段无损 |
 
 ## 真实样本（`tests/data/`，自本机采集目录复制的小文件）
 
