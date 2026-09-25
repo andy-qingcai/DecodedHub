@@ -32,7 +32,7 @@ def test_protocol_presentations_registered_on_import():
     列序 = 协议名字典序、fields 恒在尾（ADR-026：与插件发现/导入链解耦）。
     """
     protos = [p.protocol for p in ps.all_presentations()]
-    assert protos == sorted(["uart", "i2c", "spi", "uplink", "downlink", "i3c", "avsbus", "swd", "can", "emmc", "jtag", "sdio", "i2s"]) + ["fields"]
+    assert protos == sorted(["uart", "i2c", "spi", "uplink", "downlink", "i3c", "avsbus", "swd", "can", "emmc", "jtag", "sdio", "i2s", "a429"]) + ["fields"]
     for kind, proto in [("uart.frame", "uart"), ("uart.warn", "uart"),
                         ("i2c.transfer", "i2c"), ("i2c.addr", "i2c"),
                         ("spi.word", "spi"), ("uplink.frame", "uplink"),
@@ -68,6 +68,8 @@ def test_csv_header_union_matches_current_order():
     downlink → emmc → i2c → i2s → i3c → jtag → sdio → spi → swd → uart → uplink，族内同名列先到先得去重。"""
     cols = _csv_union_columns()
     assert cols == [
+        # a429
+        "label_oct", "sdi", "data19", "ssm", "par",
         # avsbus
         "command", "cmd_data_type", "select", "cmd_data", "slave_ack",
         "status_resp", "crc", "raw_mdata", "raw_sdata",
@@ -140,7 +142,8 @@ def test_csv_rejects_unregistered_kind_instead_of_silent_fallback():
 def test_all_preview_kinds_union_contains_downlink():
     kinds = all_preview_kinds()
     # 并集序 = 协议名字典序（ADR-026），fields.split 恒在尾
-    assert kinds[:-1] == ("avsbus.frame", "avsbus.warn", "avsbus.resync",
+    assert kinds[:-1] == ("a429.word",
+                          "avsbus.frame", "avsbus.warn", "avsbus.resync",
                           "can.frame",
                           "downlink.packet", "emmc.cmd", "emmc.resp", "emmc.data",
                           "i2c.transfer", "i2c.addr",
