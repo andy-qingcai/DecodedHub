@@ -134,6 +134,10 @@
 | ET9 | 抖动 0.05–0.15 UI × 钟差 {0,±2%,8k,−15k ppm} × 5 组 | 锚定采样逐位重锚吸收，字段零误差 |
 | ET10 | 配置错误：speed 非 10m / 通道缺失 / TD+==TD− / 长度域与 payload 不一致 / preamble 非字节对齐 | 构建期 ValueError（fail fast） |
 | ET11 | 探头极性对调（TD+/TD− 互换解码） | 位流取反 → SFD/FCS 诚实失配（不误报成功），不崩溃 |
+| IP1–IP6 | ipv4 字节层往返：随机矩阵 ×3 种子（地址 0.0.0.0/255.255.255.255 等全交叉 × 协议号 × TTL/DSCP/ECN/ID/DF × options 0–40B × 掺边界字节随机负载 0–1400B）；frag_offset 边界 0/8/65528、分片 MF 如实报告不重组；checksum_error 注入；total_len 三态（padding 剔除/越出实收 truncated/小于头长 length）；version≠4；编码端配置错误 fail fast | decode(encode(x))==x 逐字段零误差零告警；错误即字段解码不断流；to_dict 过 schema |
+| TC1–TC5 | tcp 字节层往返：随机矩阵 ×3 种子（端口 0/1/65535 × seq/ack u32 边界 × 8 项标志位集全随机 × window/urgent × options 0–12B × 随机负载）；标志可读串⇄位集互转；checksum_error 与伪头地址错位负样本；<20B/坏 data_offset；tcp.flow 聚合（方向四元组/字节数/SYN→FIN/seq 回退重传=1）且 flows=False 可关 | 同上；伪头校验和恒过；事件全局时间有序 |
+| UD1–UD4 | udp 字节层往返：随机矩阵 ×3 种子（边界端口 × 随机负载含空）；checksum_zero=0x0000 未计算不校验；checksum_error 注入；length_delta 双向（声明<实收=填充剔除非错误/声明>实收=length）；<8B truncated；上游缺地址不臆测 | 同上；伪头校验和恒过 |
+| X1（链） | 分路语义字节层锚点：非本族 kind/协议号（ICMP=1、UDP→TCP、ARP 帧）静默丢弃不误报；图路径全链（ethernet→ipv4→{tcp,udp} 链式锁定、错误注入、分片、流汇总）见 tests/integration/test_tcpip_chain.py | 丢弃计数可见、逐层事件字段与 payload 无损 |
 
 ## 真实样本（`tests/data/`，自本机采集目录复制的小文件）
 

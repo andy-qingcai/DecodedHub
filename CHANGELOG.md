@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Add layered TCP/IP decode chain over the ADR-027 upstream mechanism
+  (`protocols/ipv4` + `protocols/tcp` + `protocols/udp`, chaining
+  `ethernet -> ipv4 -> {tcp, udp}`): pure event-consumer nodes parse IPv4
+  headers (checksum, fragmentation flags reported without reassembly, options
+  length), TCP segments with pseudo-header checksum and directional flow
+  summary events (per 4-tuple byte/segment counts, seq-fallback retransmit
+  detection), and UDP datagrams (zero checksum = unverified), with byte-level
+  synthesis encoders (`encode_ipv4/encode_tcp/encode_udp`) exposing checksum/
+  length/fragment fault injection, a full graph-path chain integration test,
+  and byte-layer roundtrip property matrices.
 - Add passive Ethernet 10BASE-T decoding from the TD+/TD- digital differential
   pair: Manchester clock recovery, envelope/SFD framing, EtherType/LLC and
   single VLAN tag parsing, CRC-32 FCS validation with runt/giant/alignment
