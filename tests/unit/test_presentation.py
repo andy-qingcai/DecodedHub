@@ -1,4 +1,10 @@
-"""呈现注册表测试（ADR-013）：注册/重复注册/fallback/CSV 并集序/预览并集。"""
+"""呈现注册表测试（ADR-013）：注册/重复注册/fallback/CSV 并集不变量/预览并集。
+
+并集成员清单全部派生自注册表互证（ADR-026）：此前三处字面量协议/列/kind
+快照是四轮协议任务（ethernet/a429/tcpip/smbus）适配度报告 §3.1 的同源合并
+冲突面——现以结构不变量 + 合成协议自证（test_new_protocol_needs_zero_test_
+changes）替代，新增协议零测试改动。
+"""
 
 import pytest
 
@@ -9,6 +15,7 @@ from decodehub.decode.presentation import (Presentation, all_preview_kinds,
                                            presentation_of,
                                            register_presentation)
 from decodehub.render.format import _csv_union_columns, events_markdown, report_csv_rows
+from synth_protocol import synthetic_protocol  # noqa: F401  fixture 导入即生效
 
 
 @pytest.fixture
@@ -26,20 +33,70 @@ def _ev(kind, label, **kw):
     return DecodedEvent(**base)
 
 
+def _assert_presentations_invariants(extra=None) -> None:
+    """呈现注册表结构不变量：协议字典序、fields 恒在尾、与插件注册表互证。
+
+    `extra` 供自证测试注入合成协议描述符（真实协议的描述符来自目录扫描）。
+    """
+    from decodehub.decode.plugins import load_plugins
+
+    protos = [p.protocol for p in ps.all_presentations()]
+    assert protos[:-1] == sorted(protos[:-1])  # 族并集序 = 协议名字典序（ADR-026）
+    assert protos[-1] == "fields"            # fields 恒在尾（ADR-016 CSV 契约）
+    assert set(protos) - {"fields"} == {d.protocol for d in load_plugins(extra)}
+    assert protos[:-1]                       # 协议族非空：防注册链被静默破坏
+
+
+def _assert_csv_union_invariants() -> None:
+    """CSV 并集列结构不变量：族按字典序分块、族内新列序保持、fields 三列恒在尾。
+
+    跨族共用列（如 uart/i2c/downlink 的 value_or_address）归先注册族的首现
+    位置，不破坏分块。表头公共列前缀与 schema_version 尾列同为格式契约。
+    """
+    cols = _csv_union_columns()
+    presentations = ps.all_presentations()
+    seen: set[str] = set()
+    pos = 0
+    for p in presentations:
+        block = [name for name, _fn in p.csv_columns if name not in seen]
+        seen.update(block)
+        assert cols[pos:pos + len(block)] == block, f"{p.protocol} 列块错位"
+        pos += len(block)
+    assert pos == len(cols)                  # 并集恰好由各族新列块拼成
+    assert len(set(cols)) == len(cols)       # 并集内无重名
+    fields_cols = [n for n, _fn
+                   in next(p for p in presentations if p.protocol == "fields")
+                   .csv_columns]
+    assert cols[-len(fields_cols):] == fields_cols  # fields 三列恒在尾（ADR-016）
+    header = report_csv_rows(DecodeReport(protocol="x", params={}, events=[]))
+    first = header.splitlines()[0]
+    assert first.startswith("idx,t_start,t_end,duration_s,kind,label,ann_class,errors,")
+    assert first.endswith(",schema_version")
+
+
+def _assert_preview_union_invariants() -> None:
+    """预览并集结构不变量：族按字典序去重拼接、与注册表一致、fields 恒在尾。"""
+    kinds = all_preview_kinds()
+    presentations = ps.all_presentations()
+    families = [k.split(".")[0] for k in kinds]
+    runs = [f for i, f in enumerate(families) if i == 0 or families[i - 1] != f]
+    assert runs[:-1] == sorted(runs[:-1])    # 族按字典序出现（ADR-026 确定序）
+    assert runs[-1] == "fields"              # fields 呈现最后注册，恒在尾
+    assert len(set(kinds)) == len(kinds)     # 并集去重
+    assert set(kinds) == {k for p in presentations for k in p.preview_kinds}
+    fields_kinds = next(
+        p for p in presentations if p.protocol == "fields").preview_kinds
+    assert kinds and kinds[-len(fields_kinds):] == tuple(fields_kinds)
+
+
 def test_protocol_presentations_registered_on_import():
     """导入 decode 包即完成注册（同 registry 先例）；族前缀匹配。
 
-    列序 = 协议名字典序、fields 恒在尾（ADR-026：与插件发现/导入链解耦）。
+    协议成员清单派生自注册表互证（见 _assert_presentations_invariants），
+    此处另以最小 kind 探针守护族前缀匹配机制本身。
     """
-    protos = [p.protocol for p in ps.all_presentations()]
-    assert protos == sorted(["uart", "i2c", "spi", "uplink", "downlink", "i3c",
-                             "a429", "avsbus", "swd", "can", "emmc", "ethernet",
-                             "ipv4", "jtag", "lin", "mdio", "onewire", "sdio",
-                             "smbus", "i2s", "tcp", "udp", "usb11", "ws2812"]) + ["fields"]
-    for kind, proto in [("uart.frame", "uart"), ("uart.warn", "uart"),
-                        ("i2c.transfer", "i2c"), ("i2c.addr", "i2c"),
-                        ("spi.word", "spi"), ("uplink.frame", "uplink"),
-                        ("downlink.packet", "downlink"), ("downlink.warn", "downlink"),
+    _assert_presentations_invariants()
+    for kind, proto in [("uart.frame", "uart"), ("i2c.transfer", "i2c"),
                         ("fields.split", "fields")]:
         assert presentation_of(kind).protocol == proto
     assert presentation_of("nosuch.kind") is None
@@ -66,72 +123,9 @@ def test_markdown_registered_and_fallback():
     assert "| 3 | 200 µs | 100 µs | mystery.thing | 未知协议事件 | OK |" in table  # 完全未注册 → 原文 + label
 
 
-def test_csv_header_union_matches_current_order():
-    """并集列序 = 协议名字典序（fields 三列恒在尾，ADR-026）：avsbus → can →
-    downlink → emmc → i2c → i2s → i3c → jtag → lin → mdio → onewire → sdio →
-    spi → swd → uart → uplink，族内同名列先到先得去重。"""
-    cols = _csv_union_columns()
-    assert cols == [
-        # a429
-        "label_oct", "sdi", "data19", "ssm", "par",
-        # avsbus
-        "command", "cmd_data_type", "select", "cmd_data", "slave_ack",
-        "status_resp", "crc", "raw_mdata", "raw_sdata",
-        # can
-        "identifier", "remote", "dlc", "brs", "acked", "data_hex",
-        # downlink（value_or_address 列名与 uart/i2c 共用，在此首现）
-        "value_or_address", "fc_hz", "slot", "frame", "confidence",
-        # emmc
-        "cmd_index", "arg", "resp_word", "bus_width", "blk_bytes", "blk_hex",
-        "wr_status",
-        # ethernet
-        "dst_mac", "src_mac", "etype", "vid", "llc", "frame_len", "padded",
-        "eth_data_hex",
-        # i2c
-        "read", "data_bytes", "acks",
-        # i2s（word_bits 与 spi 共用，在此首现）
-        "channel", "value", "word_bits", "slot_bits",
-        # i3c
-        "mode", "parity", "t_bits", "ccc", "ccc_name", "pid", "bcr", "dcr",
-        # ipv4（ip_ 前缀，全并集独特）
-        "ip_version", "ip_src", "ip_dst", "ip_proto", "ip_ttl", "ip_id",
-        "ip_len", "ip_frag", "ip_data_hex",
-        # jtag
-        "jtag_reg", "shift_len", "tdi_val", "tdo_val", "tdi_bits", "tdo_bits",
-        # lin（专有列 lin_ 前缀保证并集唯一）
-        "lin_id", "lin_pid", "lin_parity", "lin_data", "lin_enhanced",
-        # mdio（全列 mdio_ 前缀，全并集独特）
-        "mdio_op", "mdio_phyad", "mdio_regad", "mdio_prtad", "mdio_devad",
-        "mdio_data", "mdio_ta", "mdio_preamble",
-        # onewire
-        "onewire_dir", "onewire_value", "onewire_rom", "onewire_presence",
-        # sdio（cmd_index 与 emmc 共用，归先注册的 emmc；argument 在此首现）
-        "argument", "resp_type", "rca", "flags", "crc_ok", "payload_hex",
-        # smbus（全列 smbus_ 前缀，全并集独特）
-        "smbus_op", "smbus_addr", "smbus_cmd", "smbus_pec", "smbus_data_hex",
-        # spi
-        "mosi", "miso",
-        # swd
-        "apndp", "rnw", "addr", "ack", "data",
-        # tcp（tcp_ 前缀，全并集独特）
-        "tcp_endpoints", "tcp_sport", "tcp_dport", "tcp_seq", "tcp_ackn",
-        "tcp_flags", "tcp_win", "tcp_data_hex",
-        # udp（udp_ 前缀，全并集独特）
-        "udp_sport", "udp_dport", "udp_len", "udp_csum", "udp_data_hex",
-        # uplink
-        "pream_ok",
-        # usb11（usb_ 前缀，全并集独特）
-        "usb_pid", "usb_addr", "usb_endp", "usb_frame", "usb_data", "usb_crc",
-        # ws2812
-        "ws2812_index", "ws2812_r", "ws2812_g", "ws2812_b", "ws2812_w",
-        "ws2812_bits",
-        # fields 恒在尾（ADR-016）
-        "fields", "source_kind", "spec",
-    ]
-    header = report_csv_rows(DecodeReport(protocol="x", params={}, events=[]))
-    first = header.splitlines()[0]
-    assert first.startswith("idx,t_start,t_end,duration_s,kind,label,ann_class,errors,")
-    assert first.endswith(",fields,source_kind,spec,schema_version")
+def test_csv_header_union_invariants():
+    """并集列序不变量（原全量字面量快照已派生化，见模块 docstring）。"""
+    _assert_csv_union_invariants()
 
 
 def test_csv_rows_fill_only_own_protocol_columns():
@@ -168,34 +162,27 @@ def test_csv_rejects_unregistered_kind_instead_of_silent_fallback():
         report_csv_rows(report)
 
 
-def test_all_preview_kinds_union_contains_downlink():
-    kinds = all_preview_kinds()
-    # 并集序 = 协议名字典序（ADR-026），fields.split 恒在尾
-    assert kinds[:-1] == ("a429.word",
-                          "avsbus.frame", "avsbus.warn", "avsbus.resync",
-                          "can.frame",
-                          "downlink.packet", "emmc.cmd", "emmc.resp", "emmc.data",
-                          "ethernet.frame",
-                          "i2c.transfer", "i2c.addr",
-                          "i2s.word",
-                          "i3c.transfer", "i3c.addr", "i3c.ccc", "i3c.daa",
-                          "ipv4.packet",
-                          "jtag.reset", "jtag.ir_scan", "jtag.dr_scan",
-                          "lin.frame",
-                          "mdio.transfer",
-                          "onewire.reset", "onewire.byte", "onewire.rom",
-                          "sdio.command", "sdio.response",
-                          "smbus.transaction",
-                          "spi.transfer", "spi.word",
-                          "swd.transfer", "swd.reset",
-                          "tcp.segment", "tcp.flow",
-                          "uart.frame",
-                          "udp.datagram",
-                          "uplink.frame",
-                          "usb11.token", "usb11.sof", "usb11.data",
-                          "usb11.handshake",
-                          "ws2812.pixel")
-    assert kinds[-1] == "fields.split"
+def test_all_preview_kinds_union_ordered_by_protocol():
+    """预览并集不变量（原全量字面量快照已派生化，见模块 docstring）。"""
+    _assert_preview_union_invariants()
+
+
+def test_new_protocol_needs_zero_test_changes(synthetic_protocol):
+    """ADR-026 自证：临时注册一个假协议，本文件全部派生断言零改动继续成立，
+    且新族的专有列与预览 kind 自动进入并集——新增协议不再触碰本文件。"""
+    from decodehub.decode.plugins import PluginDescriptor
+
+    synth = synthetic_protocol
+    desc = PluginDescriptor(protocol=synth.protocol, module=__name__,
+                            node_type=synth.node_type)
+    _assert_presentations_invariants(extra=[desc])
+    _assert_csv_union_invariants()
+    _assert_preview_union_invariants()
+    protos = [p.protocol for p in ps.all_presentations()]
+    assert synth.protocol in protos                      # 字典序位次自动就位
+    assert protos[-1] == "fields"                        # fields 仍恒在尾
+    assert synth.csv_column in _csv_union_columns()
+    assert synth.kind in all_preview_kinds()
 
 
 def test_default_detail_is_label():
