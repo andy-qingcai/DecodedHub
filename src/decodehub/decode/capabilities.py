@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from ..acquisition.adapters import SPECS
-from .bindings import all_bindings
+from .bindings import all_bindings, upstream_param
 from .plugins import load_plugins
 from .presentation import all_presentations
 from .registry import get_registry
@@ -35,6 +35,13 @@ def protocol_capabilities() -> list[dict[str, Any]]:
         if not binding.analog_direct:
             params.update({name: f"{doc}（模拟源切片时）"
                            for name, doc in slicer.items() if name not in params})
+        if binding.upstream:
+            # 分层链（ADR-027）：上游依赖与消歧参数进能力目录——锁定本协议前
+            # 须先在**同一源**上锁定 upstream 协议
+            params.setdefault(
+                upstream_param(binding.upstream),
+                f"上游锁消歧（同源多把 {binding.upstream} 锁时指定 `源|实例名`，"
+                f"唯一时可省）；lock 本协议前须先在同源上锁定 {binding.upstream}")
         result.append({
             "protocol": binding.protocol,
             "node_type": binding.node_type,
@@ -42,6 +49,7 @@ def protocol_capabilities() -> list[dict[str, Any]]:
             "optional_roles": list(binding.optional_roles),
             "require_any": [list(group) for group in binding.require_any],
             "needs": dict(binding.needs),
+            "upstream": binding.upstream,
             "hint": binding.hint,
             "params": params,
             "presentation": presentation.protocol if presentation else None,
@@ -84,7 +92,8 @@ def capability_matrix() -> dict[str, Any]:
 def protocol_catalog() -> dict[str, dict[str, Any]]:
     return {
         item["protocol"]: {
-            key: item[key] for key in ("roles", "params", "needs", "hint")
+            key: item[key] for key in
+            ("roles", "params", "needs", "hint", "upstream") if key in item
         }
         for item in protocol_capabilities()
     }

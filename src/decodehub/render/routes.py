@@ -68,6 +68,9 @@ ROUTES: dict[str, RenderRoute] = {
     "sliced": RenderRoute("sliced", "切片时序", _plot_timing, needs_slice=True),
     "analog_direct": RenderRoute("analog_direct", "突发时序", _plot_analog_events),
     "fan_in": RenderRoute("fan_in", "突发时序", _plot_analog_events),
+    # 分层链（ADR-027）：链式锁只产事件——数字源直接画时序；模拟源（上游经
+    # 切片）needs_slice，切片物化由应用层委托上游锁的图求值（_materialize_slice）
+    "chained": RenderRoute("chained", "解码时序", _plot_timing, needs_slice=True),
 }
 
 

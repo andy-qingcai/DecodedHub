@@ -30,7 +30,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from .. import __version__
-from ..decode.bindings import get_binding
+from ..decode.bindings import get_binding, upstream_param
 from ..render.artifacts import ArtifactStore
 from ..shared.errors import ConfigError, DecodehubError, ProtocolLockError
 from . import services
@@ -130,6 +130,24 @@ def _lock_source_deps(spec_locks: list[LockSpec]) -> dict[str, set[str]]:
     return deps
 
 
+def _spec_upstream_key(lk: LockSpec, by_key: dict[str, LockSpec],
+                       upstream: str) -> str | None:
+    """LockSpec 级的链式上游锁键定位（ADR-027；与 services._resolve_upstream
+    同一匹配规则：`{upstream}_source` 参数的完整键/实例名，或同源唯一上游锁）。
+    定位不到返回 None（声明期校验负责报错，指纹侧保守跳过）。"""
+    cands = {k: c for k, c in by_key.items()
+             if c.protocol == upstream and c.source == lk.source}
+    wanted = (lk.params or {}).get(upstream_param(upstream))
+    if wanted:
+        if wanted in cands:
+            return wanted
+        for k, c in cands.items():
+            if (c.name or c.protocol) == wanted:
+                return k
+        return None
+    return next(iter(cands)) if len(cands) == 1 else None
+
+
 def _sink_fingerprints(run: RunSpec, spec_locks: list[LockSpec],
                        cs_files: dict[str, Path]) -> tuple[dict[str, str],
                                                            dict[str, set[str]],
@@ -173,6 +191,30 @@ def _sink_fingerprints(run: RunSpec, spec_locks: list[LockSpec],
         fps[key] = hashlib.sha256(blob.encode()).hexdigest()
         deps[key] = set(lock_deps[key])
         sink_src[key] = lk.source
+
+    # 分层链指纹传递（ADR-027）：上游锁指纹并入链式下游——重锁上游（参数/
+    # 子图变化）即下游失效并整体重算，即使下游自身参数与源文件未变（链式锁
+    # 图内嵌上游子图，与 ADR-011 扇入"锁定时克隆"同构）。声明序即拓扑序
+    # （上游必须先声明），不动点迭代只为防御手工构造的乱序字典。
+    changed = True
+    while changed:
+        changed = False
+        for key, lk in by_key.items():
+            binding = get_binding(lk.protocol)
+            if not binding.upstream:
+                continue
+            up_key = _spec_upstream_key(lk, by_key, binding.upstream)
+            if up_key is None or up_key == key:
+                continue
+            parts = sorted(file_sig(a) for a in lock_deps[key])
+            blob = json.dumps({"base": base, "protocol": lk.protocol, "name": lk.name,
+                               "params": lk.params, "files": parts,
+                               "upstream_fp": fps[up_key]},
+                              sort_keys=True, ensure_ascii=False)
+            new_fp = hashlib.sha256(blob.encode()).hexdigest()
+            if new_fp != fps[key]:
+                fps[key] = new_fp
+                changed = True
 
     # 管线：依赖被 tap sink 的指纹（链上链自然传递）；定点迭代解析
     pending = dict(run.pipelines)

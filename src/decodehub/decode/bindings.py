@@ -11,6 +11,8 @@ Binding 把它们声明在协议侧——`protocols/<p>/binding.py` 注册（跟
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from dataclasses import dataclass, field
 from typing import Mapping
@@ -21,6 +23,9 @@ from .registry import get_registry
 
 # 克隆锚子图（下行扇入）的节点 id 前缀——全库唯一定义处
 UL_PREFIX = "ul_"
+
+# 克隆上游子图（分层链，ADR-027）的节点 id 前缀——全库唯一定义处
+UP_PREFIX = "up_"
 
 # 角色 → 常见通道名启发式（域内知识；自动映射用）
 ROLE_ALIASES: dict[str, frozenset[str]] = {
@@ -49,6 +54,12 @@ class ProtocolBinding:
     precond_node_type 预条件节点 type（analog_direct 时的可选中间节点，如 uplink_precond）。
     requires_sync   锚协议名（如 downlink→"uplink"）：图内克隆锚协议子图做扇入
                     （ADR-011）。锚点解析/同触发校验是会话编排，留在应用层。
+    upstream        上游协议名（如 ipv4→"ethernet"）：本协议是**纯事件消费者**，
+                    以 upstream 协议的事件流为主输入（分层链，ADR-027）。与
+                    requires_sync 的区别：扇入是"另一协议事件做辅助锚"、节点另有
+                    本源波形输入；upstream 是"另一协议事件就是主输入"、节点无任何
+                    通道角色。声明 upstream 时 roles/needs/analog_direct/
+                    requires_sync 必须全空（register_binding 强制）。
     decoder_params  工具参数 → 解码节点 的白名单。
     precond_params  工具参数 → 预条件节点 的白名单。
     slicer_params   工具参数 → slicer 节点 的白名单（模拟源上的数字协议）。
@@ -67,6 +78,7 @@ class ProtocolBinding:
     analog_direct: bool = False
     precond_node_type: str | None = None
     requires_sync: str | None = None
+    upstream: str | None = None  # 分层链上游协议名（ADR-027）；None = 非链式
     # 以下三个白名单字段已退役（ADR-021）：参数路由派生自 Node.PARAMS 单一权威，
     # 字段仅为既有注册兼容保留，引擎不再读取——新参数直接加在节点 PARAMS 即可配置。
     decoder_params: tuple[str, ...] = ()
@@ -86,6 +98,8 @@ class ProtocolBinding:
 
     def graph_kind_for(self, capture) -> str:
         """图形状元数据（ProtocolLock.graph_kind）：呈现/回写按此分派，禁止嗅探节点 id。"""
+        if self.upstream:
+            return "chained"
         if self.requires_sync:
             return "fan_in"
         if self.analog_direct:
@@ -93,8 +107,13 @@ class ProtocolBinding:
         return "digital" if capture.digital is not None else "sliced"
 
 
+def upstream_param(protocol: str) -> str:
+    """上游/锚协议锁的消歧参数名：`{协议名}_source`（downlink.uplink_source 先例）。"""
+    return f"{protocol}_source"
+
+
 def register_binding(b: ProtocolBinding) -> None:
-    """注册协议绑定；重复 protocol 抛 ValueError（仿节点注册表）。"""
+    """注册协议绑定；重复 protocol / 形状互斥组合抛 ValueError（仿节点注册表）。"""
     if b.protocol in _BINDINGS:
         raise ValueError(f"协议绑定重复注册: {b.protocol}")
     if b.node_type not in get_registry():
@@ -102,6 +121,24 @@ def register_binding(b: ProtocolBinding) -> None:
             f"协议 {b.protocol} 的绑定引用未注册节点类型: {b.node_type}"
             f"（binding.py 应在 decode.py 之后导入/注册）"
         )
+    if b.upstream:
+        # 分层链（ADR-027）：链式协议是纯事件消费者——节点以 upstream 事件流为
+        # 主输入，无自有通道；锚扇入/模拟直达是别的图形状，互斥组合在注册期拒绝
+        if b.requires_sync:
+            raise ValueError(
+                f"协议 {b.protocol} 不能同时声明 upstream 与 requires_sync"
+                "（分层链与锚扇入是两种图形状，ADR-027）"
+            )
+        if b.analog_direct or b.precond_node_type:
+            raise ValueError(
+                f"协议 {b.protocol} 不能同时声明 upstream 与 analog_direct/precond_node_type"
+                "（链式协议只消费事件，不接触原始波形，ADR-027）"
+            )
+        if b.roles or b.optional_roles or b.require_any or b.needs:
+            raise ValueError(
+                f"协议 {b.protocol} 声明了 upstream 时必须是无通道的纯事件消费者"
+                f"（roles/optional_roles/require_any/needs 须为空，ADR-027）"
+            )
     _BINDINGS[b.protocol] = b
 
 
@@ -230,6 +267,24 @@ def clone_anchor_graph(anchor_graph: Graph) -> tuple[list, list]:
     return clone_graph(anchor_graph, UL_PREFIX)
 
 
+def graph_fingerprint(graph: Graph) -> str:
+    """图结构指纹：节点 (id,type,params) + 边的规范化 JSON 哈希。
+
+    链式锁新鲜度判定（ADR-027）用：下游锁记录锁定时的上游图指纹，重解码时
+    对比当前上游锁的指纹——不一致即上游被重锁过，下游图自动重克隆。与
+    ADR-025 增量指纹同一哲学（内容寻址，变化即失效），但只覆盖图结构。
+    """
+    payload = {
+        "nodes": sorted(
+            (nid, spec.type, sorted((k, repr(v)) for k, v in spec.params.items()))
+            for nid, spec in graph.nodes.items()
+        ),
+        "edges": sorted((e.src, e.src_port, e.dst, e.dst_port) for e in graph.edges),
+    }
+    blob = json.dumps(payload, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(blob.encode()).hexdigest()
+
+
 def normalize_chain_steps(chain: list, err) -> list[dict]:
     """管线链步骤归一（ADR-020）：每步归一为 {type, params}。
 
@@ -277,6 +332,7 @@ def build_lock_graph(
     tool_params: dict,
     source_kind: str,                       # "digital" | "analog"
     anchor_graph: Graph | None = None,      # requires_sync 协议必填
+    upstream_graph: Graph | None = None,    # upstream 协议必填（ADR-027）
 ) -> tuple[Graph, dict[str, str]]:
     """构建协议锁的解码图（图模板的唯一权威实现）。
 
@@ -284,7 +340,12 @@ def build_lock_graph(
     摄取源注入节点 id，应用层据此把源别名填进 source_inputs。
     锚子图的注入点 = 锚图根（无入边）、sync 抽头 = 锚图汇（无出边，即其
     解码节点）——两者都是结构性质，与具体协议无关。
+    分层链（upstream_graph，ADR-027）：克隆上游锁的整图作前缀子图，其汇
+    （上游解码节点）的 events 输出直连本协议解码节点——上游抽头/注入点同为
+    结构性质；注入源别名沿用上游锁的 source_inputs（应用层负责，本函数不感知）。
     """
+    if anchor_graph is not None and upstream_graph is not None:
+        raise ValueError("anchor_graph 与 upstream_graph 互斥（扇入与分层链不可同图）")
     g = Graph()
     input_nodes: dict[str, str] = {}
     reg = get_registry()
@@ -292,6 +353,30 @@ def build_lock_graph(
     decode_params = {**node_routed_params(reg, binding.node_type, tool_params,
                                           exclude=role_keys),
                      **_role_params(binding, channel_map)}
+
+    if upstream_graph is not None:
+        # 分层链（ADR-027）：上游锁整图克隆 → 其汇(out: events) → 本协议解码节点
+        up_nodes, up_edges = clone_graph(upstream_graph, UP_PREFIX)
+        for nid, ntype, params in up_nodes:
+            g.add_node(nid, ntype, **params)
+        for src, sp, dst, dp in up_edges:
+            g.add_edge(src, sp, dst, dp)
+        has_in = {e.dst for e in upstream_graph.edges}
+        has_out = {e.src for e in upstream_graph.edges}
+        sinks = [nid for nid in upstream_graph.nodes if nid not in has_out]
+        roots = [nid for nid in upstream_graph.nodes if nid not in has_in]
+        if len(sinks) != 1:
+            raise ValueError(
+                f"上游子图应有唯一事件抽头（汇），实际: {sinks}"
+            )
+        if not roots:
+            raise ValueError("上游子图没有注入点（根）——锁图必以源摄取节点开头")
+        g.add_node(binding.node_type, binding.node_type, **decode_params)
+        # 端口类型严格相等由 graph.validate 把关：上游汇输出非 events 时
+        # 在这里得到 type-match 校验错误，而非静默错配
+        g.add_edge(f"{UP_PREFIX}{sinks[0]}", "out", binding.node_type, "in")
+        input_nodes["upstream"] = f"{UP_PREFIX}{roots[0]}"  # 诊断用；注入别名由上游锁继承
+        return g, input_nodes
 
     if anchor_graph is not None:
         # 跨源扇入（ADR-011）：克隆锚子图 + 本源 apick → 解码节点(analog, sync)

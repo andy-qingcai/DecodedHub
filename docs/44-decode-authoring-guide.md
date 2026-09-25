@@ -8,15 +8,19 @@
 参考实现由简到繁：`uart`（数字单线，最简）→ `i2c`（细粒度 + 传输级汇总双事件）→
 `spi`（多线 require_any）→ `i3c` / `avsbus`（无 payload 提取需求）→
 `uplink`（模拟直达 + 预条件节点，ADR-010）→ `downlink`（上行锚扇入，ADR-011）。
+要写**分层链协议**（纯事件消费者，如将来的 ipv4/smbus）时先读
+[ADR-027](adr/ADR-027-layered-decode.md)：`binding.upstream` 一个字段即可挂上
+任意上游协议的事件流（含测试期合成协议，无引擎改动）。
 写任何一个文件前，先找一个最接近的参考实现对照。
 
-## 0. 动手前：四个决策
+## 0. 动手前：五个决策
 
 | 决策 | 选项 | 声明位置 |
 |---|---|---|
-| 解码路径 | **数字跳变流**（slicer 不参与，`in: digital`）；**切片路径**（模拟源经 slicer 阈值化，节点照吃 digital）；**模拟直达**（节点自带前处理，只接受模拟源，ADR-010） | `binding.needs` / `binding.analog_direct`（+ `precond_node_type`） |
+| 解码路径 | **数字跳变流**（slicer 不参与，`in: digital`）；**切片路径**（模拟源经 slicer 阈值化，节点照吃 digital）；**模拟直达**（节点自带前处理，只接受模拟源，ADR-010）；**分层链**（纯事件消费者，`in: events`，ADR-027） | `binding.needs` / `binding.analog_direct` / `binding.upstream`（+ `precond_node_type`） |
 | 事件粒度 | 只出帧级；或**细粒度 + 传输级汇总**双轨（i2c 先例：start/addr/data 供绘图标注，`i2c.transfer` 供表格） | `decode.py` + `present.kind_cn`/`preview_kinds` |
 | 是否扇入 | 解码需要**另一协议的事件做锚**（如 downlink 锚 uplink 帧网格）：`requires_sync="uplink"`，图模板自动克隆锚协议子图；锚点解析/同触发校验是应用层编排，协议侧不用管 | `binding.requires_sync` |
+| 是否分层 | 解码**只消费另一协议的事件流**（如 ipv4 消费 ethernet.frame 的 payload、smbus 消费 i2c.transfer）：`upstream="ethernet"`——图模板克隆上游锁整图、其汇 `events` 直连本协议节点；上游必须同源先锁（锁定/新鲜度/序列化语义见 ADR-027）。与扇入互斥：扇入事件是辅助锚（节点另有波形输入），分层事件是数据本体（节点无通道） | `binding.upstream` |
 | 载荷提取 | 事件要接字段规格引擎（docs/43）才需要；i3c/avsbus 没有就没有 | `payload.py`（可选件） |
 
 ## 1. 目录骨架
@@ -167,6 +171,7 @@ register_binding(ProtocolBinding(
 | `role_aliases` | 缺省用核心 `ROLE_ALIASES`（rx/tx/scl/sda/clk/mosi/miso/cs） | 自定义词表时才填 |
 | `analog_direct` + `precond_node_type` | 模拟直达（只接受模拟源）；可选预条件节点 | uplink |
 | `requires_sync` | 扇入锚协议名，图模板自动克隆锚子图 | downlink `requires_sync="uplink"` |
+| `upstream` | 分层链上游协议名：本协议是纯事件消费者（`roles/needs` 必须为空，与 `requires_sync`/`analog_direct` 互斥，注册期强制）；上游须同源先锁，`{upstream}_source` 参数消歧（自动进参数白名单与能力目录） | 将来 ipv4 `upstream="ethernet"`、smbus `upstream="i2c"`（ADR-027） |
 | `role_param` | 角色名 → 节点参数名（缺省同名） | uplink `{"rx": "channel"}` |
 | `tool_params_doc` | 节点参数之外的工具级参数文档 | downlink `uplink_source` |
 | ~~`decoder_params` 等~~ | **已退役**（ADR-021 派生自 `PARAMS`）——新协议不要填 | — |
