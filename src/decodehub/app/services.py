@@ -227,7 +227,9 @@ def lock_protocol(state: SessionState, protocol: str, params: dict | None,
                | {k for k in _reg[binding.node_type].PARAMS} - _role_keys)
     if binding.analog_direct and binding.precond_node_type:
         allowed |= {k for k in _reg[binding.precond_node_type].PARAMS} - _role_keys
-    if not binding.analog_direct and cap.digital is None:
+    if not binding.analog_direct and not binding.upstream and cap.digital is None:
+        # 链式协议（ADR-027）永不建 slicer 节点：模拟源上也不放行切片参数
+        # （能力目录同规则，见 decode/capabilities.py）
         allowed |= set(_reg["slicer"].PARAMS)
     if binding.upstream:
         allowed |= {upstream_param(binding.upstream)}

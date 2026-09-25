@@ -32,7 +32,9 @@ def protocol_capabilities() -> list[dict[str, Any]]:
         for role in binding.roles:
             params.setdefault(role, f"{role} 角色显式指定通道名（覆盖自动映射）")
         params.update(binding.tool_params_doc)
-        if not binding.analog_direct:
+        if not binding.analog_direct and not binding.upstream:
+            # 链式协议（ADR-027）是纯事件消费者，永不建 slicer 节点——目录不展示
+            # 永不被接受的切片参数（lock 白名单同规则，见 app/services.py）
             params.update({name: f"{doc}（模拟源切片时）"
                            for name, doc in slicer.items() if name not in params})
         if binding.upstream:
