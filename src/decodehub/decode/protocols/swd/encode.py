@@ -9,9 +9,10 @@ _ACK_BITS = {"ok": (1, 0, 0), "wait": (0, 1, 0), "fault": (0, 0, 1)}
 _JTAG_MAGIC = (1, 1, 1, 0, 0, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 0)
 
 
-def _odd_parity(value: int, n: int) -> int:
-    """n 位值的奇校验位：含校验位后 1 的总数为奇。"""
-    return 1 - (bin(value & ((1 << n) - 1)).count("1") % 2)
+def _even_parity(value: int, n: int) -> int:
+    """n 位值的偶校验位（IHI0031 B4.2.2）：被校验位 1 的个数为奇 → 返回 1，
+    含校验位后总 1 数为偶。"""
+    return bin(value & ((1 << n) - 1)).count("1") % 2
 
 
 def encode_swd(
@@ -72,7 +73,7 @@ def encode_swd(
         fields = apndp | (rnw << 1) | ((addr & 1) << 2) | (((addr >> 1) & 1) << 3)
         req_bad = 1 if p.get("req_parity_error", req_parity_error) else 0
         dat_bad = 1 if p.get("data_parity_error", data_parity_error) else 0
-        p_bit = _odd_parity(fields, 4) ^ req_bad
+        p_bit = _even_parity(fields, 4) ^ req_bad
         for b in (1, apndp, rnw, addr & 1, (addr >> 1) & 1, p_bit, 0, 1):
             clock(b)
         clock(None)                        # 请求 → ACK turnaround
@@ -85,7 +86,7 @@ def encode_swd(
             if not rnw:
                 clock(None)                # 写：ACK 后再 turnaround 换 host 驱动
             data = int(p.get("data") or 0)
-            par = _odd_parity(data, 32) ^ dat_bad
+            par = _even_parity(data, 32) ^ dat_bad
             for k in range(32):
                 clock((data >> k) & 1)
             clock(par)

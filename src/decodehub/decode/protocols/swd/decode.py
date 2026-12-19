@@ -1,16 +1,20 @@
 """ARM SWD（Serial Wire Debug）两线被动解码器。
 
-协议事实（ARM IHI0031 ADIv5 §4.4；ADIv6 包格式相同）：
+协议事实（ARM IHI0031 ADIv5 §4.4 / B4.2.2；ADIv6 包格式相同）：
 - 两线：SWCLK（host 驱动时钟）、SWDIO（双向数据，LSB 先行）；
 - 发送方在 SWCLK 下降沿驱动 SWDIO，接收方在上升沿采样（``sample_edge`` 可反选）；
-- 包结构：8 位请求 [start=1, APnDP, RnW, A2, A3, P(奇), stop=0, park=1]
+- 偶校验约定（IHI0031 B4.2.2："If the number of bits set to 1 is odd, then the
+  parity bit is set to 1"）：被校验位 1 的个数为奇 → 奇偶位=1，偶 → 0，即含
+  奇偶位后总 1 数为**偶**；
+- 包结构：8 位请求 [start=1, APnDP, RnW, A2, A3, P(偶), stop=0, park=1]
   → 1 turnaround → 3 位 ACK（OK=001 / WAIT=010 / FAULT=100，LSB 先行）
-  → ACK=OK 时：读 = 33 位（数据 + 奇校验）+ 1 turnaround；
-  写 = 1 turnaround + 33 位（数据 + 奇校验）；
-- line reset：SWDIO 连续 ≥50 时钟高（``swd.reset`` 事件；被打断的半包静默丢弃）；
-- JTAG→SWD 附着序列（IHI0031 B4.3.3）：≥50 时钟高（TAP 复位）后紧跟 16 位魔数
+  → ACK=OK 时：读 = 33 位（数据 + 偶校验）+ 1 turnaround；
+  写 = 1 turnaround + 33 位（数据 + 偶校验）；
+- line reset：SWDIO 连续 >50 时钟高（≥51；``swd.reset`` 事件；被打断的半包
+  静默丢弃）；
+- JTAG→SWD 附着序列（IHI0031 B4.3.3）：>50 时钟高（TAP 复位）后紧跟 16 位魔数
   0xE79E（MSB 先行）→ ``swd.jtag_to_swd`` 事件，魔数位流不进 SWD 状态机；
-  无 ≥50 高游程前导的裸魔数属 spec 外位流，仍按 req-framing 告警。
+  无 >50 高游程前导的裸魔数属 spec 外位流，仍按 req-framing 告警。
 
 解码错误是事件字段（ADR-004）：req-parity / data-parity / wait / fault /
 ack-invalid / req-framing / truncated。解码永不中断，恢复点 = 下一包起始位。
@@ -66,8 +70,9 @@ class SwdDecodeNode:
         "dio": Param("str", default="", doc="SWDIO 通道名（空 = 第 2 通道）"),
         "sample_edge": Param("enum", default="rising", choices=("rising", "falling"),
                              doc="SWDIO 采样时钟沿（标准为上升沿）"),
-        "reset_clocks": Param("int", default=50, lo=2, hi=1000000,
-                              doc="SWDIO 连续高 ≥N 时钟判为 line reset（spec ≥50）"),
+        "reset_clocks": Param("int", default=51, lo=2, hi=1000000,
+                              doc="SWDIO 连续高 ≥N 时钟判为 line reset"
+                                  "（spec 要求 >50 个时钟，即 ≥51；默认 51 贴合规格）"),
     }
 
     def run(self, inputs: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
@@ -162,10 +167,11 @@ class SwdDecodeNode:
                     else:
                         apndp, rnw = (buf >> 1) & 1, (buf >> 2) & 1
                         a2, a3, p = (buf >> 3) & 1, (buf >> 4) & 1, (buf >> 5) & 1
-                        odd = (apndp + rnw + a2 + a3 + p) % 2 == 1
+                        # 偶校验（IHI0031 B4.2.2）：含校验位 P 后总 1 数为偶才合法
+                        even = (apndp + rnw + a2 + a3 + p) % 2 == 0
                         req = {"apndp": apndp, "rnw": rnw,
                                "addr": (a3 << 1 | a2) << 2,
-                               "errors": [] if odd else ["req-parity"]}
+                               "errors": [] if even else ["req-parity"]}
                         state, turn_next = TURN, ACK
                         ack_val = ack_n = 0
             elif state == ACK:
@@ -191,13 +197,13 @@ class SwdDecodeNode:
                             ann_class="err", ack="bad",
                             apndp=req["apndp"], rnw=req["rnw"], addr=req["addr"]))
                         state = IDLE
-            else:  # DATA：32 位数据（LSB 先行）+ 1 位奇校验
+            else:  # DATA：32 位数据（LSB 先行）+ 1 位偶校验
                 if dn < 32:
                     data_val |= bit << dn
                     dn += 1
                 else:
                     errors = list(req["errors"])
-                    if (bin(data_val).count("1") + bit) % 2 != 1:
+                    if (bin(data_val).count("1") + bit) % 2 != 0:
                         errors.append("data-parity")
                     events.append(_transfer(req, "ok", data_val, pkt_t0, t, errors))
                     if req["rnw"]:       # 读包以 turnaround 收尾；写包即止

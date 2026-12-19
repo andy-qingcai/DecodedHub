@@ -42,8 +42,8 @@
 | A1–A5 | AVSBus controller/target、命令字段、CRC-3、状态、截断/重同步 | 32-clock 帧语义与参考 CRC 一致；错误不中断后续帧 |
 | W1 | DP 读 / AP 写字段与数据；背靠背零 idle 包 | 46-clock 包语义（8 请求 + turnaround + 3 ACK + 33 数据）逐字段零误差 |
 | W2 | WAIT / FAULT / 非法 ACK 码型 | ack/wait/fault/ack-invalid 事件化；data 为空；不中断后续包 |
-| W3 | line reset（SWDIO 连续高 ≥50 时钟）插入与恢复 | swd.reset 事件一次/游程；复位后包正常解出；全 1 数据流量不误触发 |
-| W4 | 请求/数据奇校验错注入（读/写各向） | req-parity / data-parity 错误字段；数值照常解出；解码不中断 |
+| W3 | line reset（SWDIO 连续高 >50 时钟，默认阈值 51）插入与恢复 | swd.reset 事件一次/游程；复位后包正常解出；全 1 数据流量不误触发 |
+| W4 | 请求/数据校验位错注入（偶约定，IHI0031 B4.2.2；读/写各向） | req-parity / data-parity 错误字段；数值照常解出；解码不中断 |
 | W5 | 采集尾截断（数据相中途）；非法请求帧（stop=1） | truncated / req-framing 事件；坏帧后重同步恢复 |
 | W6 | 下降沿采样（sample_edge=falling） | 与上升沿解出一致 |
 | W7 | 通道配置错误（不存在/单通道） | 构建期 ValueError（配置错误 fail fast） |
@@ -51,6 +51,7 @@
 | W9 | freq ∈ {100k, 1M, 10M} | 零误差（位速率透明） |
 | W10 | 随机位置插入 line reset ×3；ACK 码型混合序列 | 复位可恢复、后续包零误差；wait/fault/ack-invalid/ok 混合正确 |
 | W11 | JTAG→SWD 附着序列（TAP 复位 51/60 时钟 + 0xE79E）；裸魔数；附着序列与 reset/wait 穿插 | 序列识别为 swd.jtag_to_swd 事件且零 req-framing 误报；无前导高游程的裸魔数仍告警；后续包零误差 |
+| W12 | 真实采集回归（可选样本，`DECODEHUB_SWD_REAL_KVDAT`）：la_v5_check1.kvdat 7 个 transfer | 偶约定（IHI0031 B4.2.2）下 req-parity=0；data-parity 恰 1 个（末次读 0x12345678 线上校验位错）；7 包 ack 全 ok、数据值不变 |
 | CA1 | std 数据帧字段往返 × baud {125k, 500k, 1M} | ID/RTR/DLC/数据/ACK 零误差（硬同步采样对位速率透明） |
 | CA2 | 扩展帧 29 位 ID（0x00000000 / 0x1FFFFFFF / 常规） | SRR/IDE/扩展 ID 重组正确 |
 | CA3 | 远程帧（RTR=1，DLC=8 无数据段） | remote 标注、data_bytes 恒空、CRC 照常校验 |
