@@ -60,14 +60,15 @@ def test_w9_freq_matrix_is_transparent():
 
 
 def test_w10_line_resets_interleaved_are_recoverable():
+    # reset 注入 ≥51 时钟：规格要求 line reset >50 个时钟（阈值默认 51）
     rng = random.Random(7)
     pkts = _random_packets(rng, 12)
     for i in (0, 5, 11):
-        pkts[i] = {"reset": rng.choice([50, 64, 100]), **pkts[i]}
+        pkts[i] = {"reset": rng.choice([51, 64, 100]), **pkts[i]}
     truth = [dict(p) for p in pkts]
     events = run_swd(encode_swd(pkts, idle_clocks=1))
     resets = [e for e in events if e.kind == "swd.reset"]
-    assert len(resets) == 3 and all(r.clocks >= 50 for r in resets)
+    assert len(resets) == 3 and all(r.clocks >= 51 for r in resets)
     trs = transfers(events)
     assert len(trs) == len(truth)
     for t, p in zip(trs, truth):
