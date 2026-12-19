@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- Fixed (decode/swd): SWD parity polarity was inverted relative to ARM
+  IHI0031 B4.2.2. The spec's even-parity convention is "if the number of
+  bits set to 1 is odd, then the parity bit is set to 1" (total 1s
+  including the parity bit = even) for both the request parity
+  (APnDP/RnW/A[2:3]) and the 32-bit data parity; the decoder previously
+  demanded an odd total, flagging every valid real-world packet as
+  req-parity/data-parity while hiding genuine parity errors. The encoder
+  helper `_odd_parity` was renamed to `_even_parity` accordingly. The
+  line-reset threshold default moved 50 -> 51: the spec requires "more
+  than 50 SWCLK cycles" (>50, i.e. >=51) and the old `==50` trigger was
+  one clock lenient. Verified against a real capture
+  (la_v5_check1.kvdat): 7/7 request parities now legal, with exactly one
+  data-parity on the final read of 0x12345678 (wire parity bit 0 where
+  even parity requires 1) — see tests/integration/test_swd_real_capture.py.
 - Behavior change (engine hardening): chained protocol locks and
   `protocol_catalog()` no longer expose/route slicer parameters
   (`threshold`/`hysteresis`/`names`) — chained bindings (ADR-027) never build
