@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import base64
+import json
 from pathlib import Path
 
 import anyio
@@ -70,8 +71,9 @@ class TestProgressiveDisclosure:
             res = await client.call_tool("lock_protocol", {"protocol": "uart"})
             assert "已锁定: **uart**" in _text(res)  # ADR-022：文案改为 锁`源|名` 已锁定
             tools = await client.list_tools()
-            assert len(tools.tools) == 19
+            assert len(tools.tools) == 20  # ADR-028：+get_perf_metrics
             assert "run_decode" in sorted(t.name for t in tools.tools)
+            assert "get_perf_metrics" in sorted(t.name for t in tools.tools)
 
             # 6) run_decode → 往返数据正确
             res = await client.call_tool("run_decode", {"overrides": {}})
@@ -103,7 +105,27 @@ class TestProgressiveDisclosure:
             res = await client.call_tool("inspect_graph", {})
             assert "uart_decode" in _text(res)
 
-            # 10) reset → 回 DISCOVERY
+            # 10) get_perf_metrics（ADR-028）：对刚解码的事件做时间统计
+            res = await client.call_tool("get_perf_metrics", {
+                "metrics": {"frame_duration": {"from": "uart.frame", "mode": "duration"}},
+            })
+            text = _text(res)
+            assert "性能度量" in text and "median" in text and "duration" in text
+            res = await client.call_tool("get_perf_metrics", {
+                "format": "json",
+                "metrics": {"frame_duration": {"from": "uart.frame",
+                                               "mode": "duration", "unit": "ms"}},
+            })
+            doc = json.loads(_text(res))
+            assert doc["metrics"]["frame_duration"]["unit"] == "ms"
+            assert doc["metrics"]["frame_duration"]["stats"]["n"] == len(expected)
+            # 声明错误 → 配置错误消息（isError，非异常）
+            res = await client.call_tool("get_perf_metrics", {
+                "metrics": {"bad": {"from": "uart.frame", "to": "uart.frame",
+                                    "mode": "first_after"}}})
+            assert res.isError and "不得为同一 kind" in _text(res)
+
+            # 11) reset → 回 DISCOVERY
             await client.call_tool("reset_session", {})
             tools = await client.list_tools()
             assert len(tools.tools) == 6

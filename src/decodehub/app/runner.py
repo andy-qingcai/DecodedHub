@@ -31,6 +31,9 @@ from pathlib import Path
 
 from .. import __version__
 from ..decode.bindings import get_binding, upstream_param
+from ..decode.events import DecodedEvent
+from ..decode.perf import (PERF_SCHEMA_VERSION, compute_metric, event_from_dict,
+                           perf_config_sha, perf_document, summary_view)
 from ..render.artifacts import ArtifactStore
 from ..shared.errors import ConfigError, DecodehubError, ProtocolLockError
 from . import services
@@ -40,6 +43,8 @@ from .profile import LockSpec, ProfileSpec
 from .session import SessionState, make_lock_key, sink_name_conflict_problems
 
 MANIFEST_NAME = "manifest.json"
+PERF_JSON_NAME = "perf.json"
+PERF_MD_NAME = "perf.md"
 
 
 class _FlatStore(ArtifactStore):
@@ -62,6 +67,7 @@ class CaptureOutcome:
     files: list[str] = field(default_factory=list)
     rerun_sinks: int = 0
     skipped_sinks: int = 0
+    perf: dict = field(default_factory=dict)  # ADR-028：每指标 median/min/max 摘要
 
 
 @dataclass
@@ -148,6 +154,14 @@ def _spec_upstream_key(lk: LockSpec, by_key: dict[str, LockSpec],
     return next(iter(cands)) if len(cands) == 1 else None
 
 
+def _perf_config_dict(run: RunSpec) -> dict | None:
+    """RunSpec.perf → 可规范 JSON 化的配置 dict（指纹与 config_sha 同源）。"""
+    if run.perf is None:
+        return None
+    return {"metrics": {n: s.to_dict() for n, s in run.perf.metrics.items()},
+            "thresholds": run.perf.thresholds}
+
+
 def _sink_fingerprints(run: RunSpec, spec_locks: list[LockSpec],
                        cs_files: dict[str, Path]) -> tuple[dict[str, str],
                                                            dict[str, set[str]],
@@ -156,8 +170,10 @@ def _sink_fingerprints(run: RunSpec, spec_locks: list[LockSpec],
     """每把锁/每条管线的指纹、源依赖闭包、所属源、tap 上游 sink 键。
 
     指纹覆盖：依赖源文件哈希、锁参数/实例名、管线链定义、命名模板、
-    导出/渲染配置、tool_version——任一变化即失效。tap 无法唯一定位的管线
-    键记为 `*|名`（永不命中 manifest = 恒重算），依赖记全量源（保守摄取）。
+    导出/渲染配置、perf 度量配置（ADR-028：改指标/阈值 → 全部 sink 失效
+    重算，perf 输出与事件集一致）、tool_version——任一变化即失效。
+    tap 无法唯一定位的管线键记为 `*|名`（永不命中 manifest = 恒重算），
+    依赖记全量源（保守摄取）。
 
     第 4 个返回值 `upstream_of`：管线 sink 键 → 其 tap 的上游 sink 键（锁或
     管线，已解析者才有）。供增量计划做 rerun 闭包反向传播（Bug 3）。
@@ -167,6 +183,7 @@ def _sink_fingerprints(run: RunSpec, spec_locks: list[LockSpec],
         "naming": asdict(run.naming),
         "export": asdict(run.export) if run.export else None,
         "render": asdict(run.render) if run.render else None,
+        "perf": _perf_config_dict(run),
     }, sort_keys=True, ensure_ascii=False)
 
     by_key = _lock_keys(spec_locks)
@@ -316,6 +333,53 @@ def _write_decoded_json(state: SessionState, set_dir: Path, run: str, label: str
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
     return p
+
+
+# ------------------------------------------------------------ 性能度量（ADR-028）---
+
+def _perf_sink_events(lock_keys: set[str], state: SessionState,
+                      skipped_reports: list[dict]) -> dict[str, list[DecodedEvent]]:
+    """协议锁报告 → 事件列表（perf 的取数范围）。
+
+    管线 sink 不参与：管线是上游事件的过滤/派生视图，混入会对同一批事件
+    重复计数；跳过的 sink 沿用旧 decoded.json 里的报告（与事件拼接同策略），
+    经基座字段还原为 DecodedEvent（perf 只消费 kind/t_start/t_end/label）。
+    """
+    out = {k: state.reports[k].events for k in lock_keys if k in state.reports}
+    for r in skipped_reports:
+        key = f"{r.get('source', '?')}|{r.get('protocol', '?')}"
+        if key in lock_keys and key not in out:
+            out[key] = [event_from_dict(e) for e in r.get("events", [])]
+    return out
+
+
+def _compute_perf(config: ProjectConfig, run: RunSpec, cs: CaptureSet,
+                  lock_keys: set[str], state: SessionState,
+                  skipped_reports: list[dict]) -> tuple[dict, dict]:
+    """→ (perf.json 文档, summary 摘要)。指标解析：from kind 须恰命中一把锁报告。"""
+    sink_events = _perf_sink_events(lock_keys, state, skipped_reports)
+    metrics = {}
+    for name, spec in run.perf.metrics.items():
+        hits = sorted(k for k, evs in sink_events.items()
+                      if any(e.kind == spec.from_kind for e in evs))
+        if len(hits) > 1:
+            raise ConfigError(
+                f"性能指标 {name!r} 的 from kind {spec.from_kind!r} 命中多个协议锁报告 "
+                f"{hits}——v1 不猜归属（跨 sink 的时间轴不保证同源）；"
+                f"请拆成多个 run / 用 set_dir 区分，或收紧事件 kind")
+        evs = sink_events[hits[0]] if hits else []
+        metrics[name] = compute_metric(evs, spec)
+    doc = {
+        "schema_version": PERF_SCHEMA_VERSION,
+        "tool_version": __version__,
+        "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "config": str(config.path),
+        "run": run.name,
+        "label": cs.label,
+        "config_sha": perf_config_sha(_perf_config_dict(run)),
+        "metrics": metrics,
+    }
+    return doc, summary_view(metrics)
 
 
 def _run_capture_set(config: ProjectConfig, run: RunSpec, spec: ProfileSpec,
@@ -517,6 +581,30 @@ def _run_capture_set(config: ProjectConfig, run: RunSpec, spec: ProfileSpec,
         _write_decoded_json(state, set_dir, run.name, cs.label, spec, config,
                             filename=decoded_name, extra_reports=skipped_reports)
 
+        # ---- 性能度量（ADR-028）：perf.json/perf.md，增量时与 decoded.json 同策略 ----
+        # perf 配置已并入每个 sink 的指纹：有 sink 重算 → 从重算+跳过的合并事件集
+        # 重算 perf；全部 sink 跳过 → 旧 perf.json 原地沿用（事件未变，结果必然相同）。
+        perf_files: list[str] = []
+        perf_summary: dict = {}
+        if run.perf is not None:
+            perf_path = set_dir / PERF_JSON_NAME
+            reuse = bool(incremental and not rerun_set and perf_path.is_file())
+            if reuse:
+                try:
+                    old_perf = json.loads(perf_path.read_text(encoding="utf-8"))
+                    perf_summary = summary_view(old_perf.get("metrics", {}))
+                except ValueError:
+                    reuse = False  # 旧 perf.json 损坏：退回重算，如实产出
+            if not reuse:
+                doc, perf_summary = _compute_perf(config, run, cs, set(_lock_keys(spec.locks)),
+                                                  state, skipped_reports)
+                perf_path.write_text(json.dumps(doc, ensure_ascii=False, indent=2),
+                                     encoding="utf-8")
+                (set_dir / PERF_MD_NAME).write_text(
+                    perf_document(f"性能度量 · run `{run.name}` · `{cs.label}`", doc["metrics"]),
+                    encoding="utf-8")
+            perf_files = [PERF_JSON_NAME, PERF_MD_NAME]
+
         # ---- manifest：重算 sink 记新指纹，跳过 sink 记沿用 ----
         sinks_manifest: dict[str, dict] = {}
         for key in rerun:
@@ -538,10 +626,11 @@ def _run_capture_set(config: ProjectConfig, run: RunSpec, spec: ProfileSpec,
         }, ensure_ascii=False, indent=2), encoding="utf-8")
 
         files = sorted({n for names in sink_files.values() for n in names}
-                       | {decoded_name})
+                       | {decoded_name} | set(perf_files))
         return CaptureOutcome(label=cs.label, dir=set_dir, ok=True, total=total,
                               errors=n_err, by_kind=by_kind, files=files,
-                              rerun_sinks=len(rerun), skipped_sinks=len(skipped))
+                              rerun_sinks=len(rerun), skipped_sinks=len(skipped),
+                              perf=perf_summary)
     except Exception as e:
         return CaptureOutcome(label=cs.label, dir=set_dir, ok=False, error=str(e))
 
@@ -586,7 +675,9 @@ def _write_index(config: ProjectConfig, run: RunSpec, spec: ProfileSpec,
         "\n".join(rows),
         "",
         f"每个采集集目录含 `{run.naming.decoded}`（机器可读全量事件，diff/CI 输入）"
-        + ("、events.* 导出与渲染图" if any(o.files for o in result.outcomes) else "") + "。",
+        + ("、events.* 导出与渲染图" if any(o.files for o in result.outcomes) else "")
+        + ("；含 `perf.json`/`perf.md` 性能度量（ADR-028，`decodehub diff --perf` 输入）"
+           if run.perf else "") + "。",
     ]
     result.index_path.parent.mkdir(parents=True, exist_ok=True)
     result.index_path.write_text("\n".join(lines), encoding="utf-8")
@@ -600,7 +691,8 @@ def _write_index(config: ProjectConfig, run: RunSpec, spec: ProfileSpec,
         "outcomes": [
             {"label": o.label, "ok": o.ok, "error": o.error, "total": o.total,
              "errors": o.errors, "dir": o.dir.name, "files": o.files,
-             "rerun_sinks": o.rerun_sinks, "skipped_sinks": o.skipped_sinks}
+             "rerun_sinks": o.rerun_sinks, "skipped_sinks": o.skipped_sinks,
+             "perf": o.perf}
             for o in result.outcomes
         ],
     }

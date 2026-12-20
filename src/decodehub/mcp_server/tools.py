@@ -10,6 +10,7 @@ handler 返回 list[str | Path]：str → TextContent；Path(.png) → ImageCont
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -18,8 +19,10 @@ from ..app import services
 from ..app.session import SessionState, Stage
 from ..acquisition.adapters import options_properties
 from ..decode.capabilities import protocol_capabilities
+from ..decode.perf import compute_metric, metrics_markdown, parse_metric_spec
 from ..decode.registry import node_catalog
 from ..render.format import EXPORT_FORMAT_KEYS
+from ..shared.errors import ConfigError
 from ..render.format import events_markdown
 
 _STAGE_RANK = {Stage.DISCOVERY: 0, Stage.SOURCE_LOCKED: 1, Stage.READY: 2}
@@ -107,7 +110,8 @@ def _lock_protocol(args, state):
     plan, _g = services.lock_protocol(state, args["protocol"], args.get("params"),
                                       args.get("source"), name=args.get("name"))
     return [plan + "\n\n🔓 已解锁新工具: run_decode, get_events, export_events, "
-            "render_timing, render_analog, inspect_graph, bind_pipeline"]
+            "render_timing, render_analog, inspect_graph, bind_pipeline, "
+            "get_perf_metrics"]
 
 
 def _unlock_protocol(args, state):
@@ -169,6 +173,28 @@ def _render_analog(args, state):
 def _inspect_graph(args, state):
     return ["```\n" + services.graph_text(state, args.get("source"), args.get("protocol")) + "\n```\n"
             "节点目录（全部已注册类型）: " + ", ".join(n["type"] for n in node_catalog())]
+
+
+def _get_perf_metrics(args, state):
+    """性能度量（ADR-028）：对最近一次 run_decode 的报告事件做时间统计。
+
+    MCP 无 toml：指标声明由工具参数直接给出（dict，同 [runs.X.perf.metrics]
+    结构），经 parse_metric_spec 同一份校验后用同一纯函数计算。
+    """
+    events = services.filter_events(state, args.get("source"), args.get("protocol"),
+                                    None, None, None, None)
+    raw = args.get("metrics") or {}
+    if not isinstance(raw, dict) or not raw:
+        raise ConfigError("metrics 必须是非空表：{指标名: {from, to?, mode, window?, unit?}}")
+    specs = {name: parse_metric_spec(name, decl, "metrics")
+             for name, decl in raw.items()}
+    results = {name: compute_metric(events, spec) for name, spec in specs.items()}
+    if args.get("format") == "json":
+        return [json.dumps({"schema_version": "1.0", "metrics": results},
+                           ensure_ascii=False, indent=2)]
+    head = (f"## 性能度量（{len(results)} 个指标，事件 {len(events)} 条"
+            f"，source={args.get('source') or '唯一源'}）\n\n")
+    return [head + metrics_markdown(results)]
 
 
 @dataclass
@@ -376,6 +402,30 @@ TOOLS: list[ToolSpec] = [
          },
          "required": ["name", "chain"]},
         _bind_pipeline),
+    ToolSpec(
+        "get_perf_metrics",
+        "性能度量（ADR-028）：对最近一次 run_decode 的事件做可配置时间统计——"
+        "mode=first_after（如 spi.transfer 的 CS 激活 → 首个 spi.word 采样沿延迟，"
+        "窗口 inside/open）、duration（事件时长）、gap（相邻事件间隔）；"
+        "返回 n/unmatched/min/mean/median/p95/max（nearest-rank）。"
+        "CI 回归对比用 headless 的 decodehub diff --perf。",
+        Stage.READY,
+        {"type": "object",
+         "properties": {
+             "source": _SRC,
+             "protocol": _PRO,
+             "metrics": {"type": "object",
+                         "description": "指标声明表（同 toml [runs.X.perf.metrics] 结构）："
+                                        "{\"指标名\": {\"from\": \"spi.transfer\", "
+                                        "\"to\": \"spi.word\", \"mode\": \"first_after\", "
+                                        "\"window\": \"inside\", \"unit\": \"us\"}}；"
+                                        "from/to 为事件 kind 精确匹配（first_after 需 to 且 "
+                                        "from≠to；duration/gap 省略 to 与 window）"},
+             "format": {"type": "string", "enum": ["md", "json"], "default": "md",
+                        "description": "md=统计表；json=含 instances 明细的完整结果"},
+         },
+         "required": ["metrics"]},
+        _get_perf_metrics),
 ]
 
 TOOLS_BY_NAME = {t.name: t for t in TOOLS}

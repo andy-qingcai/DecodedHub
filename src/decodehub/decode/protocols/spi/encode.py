@@ -16,12 +16,21 @@ def encode_spi(
     bit_order: str = "msb",
     cs_words: list[int] | None = None,
     with_miso: bool = False,
+    cs_lead_clocks: int = 0,
 ) -> DigitalWave:
     """SPI 波形合成（通道 CLK, MOSI[, MISO], CS）。
 
     words: int 序列（MOSI）或 (mosi, miso) 元组序列。
     cs_words: 每次 CS 断言包含的词数（缺省 1 词/CS）。
+    cs_lead_clocks: CS 激活后先让 CLK 保持空闲电平空转 N 个位时钟再开始首词
+    （模拟软件在 CS 拉低与启动传输之间的耗时；默认 0 = 原行为，不改变既有
+    波形与测试）。lead 期间无任何边沿，解码器不受影响——性能度量层
+    （decode/perf，ADR-028）用 ``first_after`` 指标量出这段延迟。
     """
+    if not isinstance(cs_lead_clocks, int) or isinstance(cs_lead_clocks, bool):
+        raise ValueError(f"cs_lead_clocks 必须是整数，实际为 {cs_lead_clocks!r}")
+    if cs_lead_clocks < 0:
+        raise ValueError(f"cs_lead_clocks 必须 ≥ 0，实际为 {cs_lead_clocks}")
     CLK_BIT, MOSI_BIT, MISO_BIT, CS_BIT = 0, 1, 2, 3
     bit_t = 1.0 / freq
     half = bit_t / 2
@@ -54,6 +63,10 @@ def encode_spi(
 
     for g in groups:
         set_(half, CS=0)
+        if cs_lead_clocks:
+            # CS 已激活、CLK 保持空闲电平空转 N 个位时钟（无边沿 → 解码透明，
+            # 只有 CS 激活 → 首采样沿的距离被拉长）
+            set_(cs_lead_clocks * bit_t)
         for (mv, sv) in g:
             for k in range(word_bits):
                 pos = (word_bits - 1 - k) if bit_order == "msb" else k

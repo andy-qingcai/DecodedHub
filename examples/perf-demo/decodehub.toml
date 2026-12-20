@@ -1,0 +1,62 @@
+# 性能回归演示项目（ADR-028）：同一 SPI 事务的两版固件波形
+version = 1
+
+[project]
+name = "perf-demo"
+description = "SPI CS→首CLK 延迟的固件性能回归对比"
+
+# ---- 优化前的固件：CS 拉低后空转 19 个位时钟（≈9.5µs）才启动传输 ----
+[runs.slow]
+[runs.slow.decode.sources.la]
+format = "kingst_csv"
+[runs.slow.decode.locks.la]
+protocol = "spi"
+params = { clk = "CLK", mosi = "MOSI", cs = "CS" }
+[runs.slow.captures]
+la = "captures/spi_slow.csv"
+[runs.slow.export]
+formats = ["md"]
+[runs.slow.perf.metrics.cs_to_first_clk]
+from = "spi.transfer"            # 起点：CS 激活（transfer.t_start = t_on）
+to = "spi.word"                  # 终点：词首采样沿
+mode = "first_after"
+window = "inside"
+unit = "us"
+[runs.slow.perf.metrics.gap_transfer]
+from = "spi.transfer"            # 相邻 transfer 之间的总线空闲
+mode = "gap"
+unit = "us"
+[runs.slow.perf.metrics.duration_transfer]
+from = "spi.transfer"            # 每次 CS 激活的总时长
+mode = "duration"
+unit = "us"
+[runs.slow.perf.thresholds.cs_to_first_clk]
+regress_us = 2.0                 # median 回退 > 2µs → REGRESSION（退出码 1）
+
+# ---- 优化后的固件：CS 拉低后立即传输（cs_lead_clocks=0）----
+[runs.fast]
+[runs.fast.decode.sources.la]
+format = "kingst_csv"
+[runs.fast.decode.locks.la]
+protocol = "spi"
+params = { clk = "CLK", mosi = "MOSI", cs = "CS" }
+[runs.fast.captures]
+la = "captures/spi_fast.csv"
+[runs.fast.export]
+formats = ["md"]
+[runs.fast.perf.metrics.cs_to_first_clk]
+from = "spi.transfer"
+to = "spi.word"
+mode = "first_after"
+window = "inside"
+unit = "us"
+[runs.fast.perf.metrics.gap_transfer]
+from = "spi.transfer"
+mode = "gap"
+unit = "us"
+[runs.fast.perf.metrics.duration_transfer]
+from = "spi.transfer"
+mode = "duration"
+unit = "us"
+[runs.fast.perf.thresholds.cs_to_first_clk]
+regress_us = 2.0

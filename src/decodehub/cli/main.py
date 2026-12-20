@@ -3,6 +3,7 @@
     decodehub validate [CONFIG]              校验配置/档案/采集绑定（CI 首道防线）
     decodehub run [CONFIG] [选项]            开工程 → 解码 → 导出/渲染 → 运行索引
     decodehub diff A B                       两份 decoded.json 的事件流对比（回归）
+    decodehub diff --perf A B                两份 perf.json 的指标回归对比（ADR-028）
 
 CONFIG 缺省 = ./decodehub.toml。退出码：0 成功 / 1 语义失败（校验问题、
 运行有失败采集集、diff 有差异）/ 2 用法错误。
@@ -21,6 +22,7 @@ from ..app import runner, services
 from ..app.config import (CONFIG_NAME, check_capture_coverage, expand_captures,
                           find_config, load_config)
 from ..app.diffing import diff_files
+from ..app.perf_diff import perf_diff_files
 from ..app.profile import validate_profile_dict
 from ..app.session import make_lock_key, sink_name_conflict_problems
 from ..decode.capabilities import protocol_catalog
@@ -122,6 +124,8 @@ def cmd_run(args) -> int:
 # ------------------------------------------------------------------- diff ---
 
 def cmd_diff(args) -> int:
+    if getattr(args, "perf", False):
+        return _cmd_diff_perf(args)
     rep = diff_files(args.a, args.b, max_show=args.max)
     text = rep.markdown()
     if args.out:
@@ -133,6 +137,25 @@ def cmd_diff(args) -> int:
         print("✅ 一致")
         return 0
     print("❌ 存在差异")
+    return 1
+
+
+def _cmd_diff_perf(args) -> int:
+    """性能指标对比（ADR-028）：a/b 为两份 perf.json；阈值来自 --config。"""
+    rep = perf_diff_files(args.a, args.b, config_path=args.config)
+    text = rep.markdown()
+    if args.out:
+        Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.out).write_text(text, encoding="utf-8")
+        print(f"对比报告 → {args.out}")
+    print(text)
+    if rep.identical:
+        print("✅ 指标一致")
+        return 0
+    if rep.regressions:
+        print(f"❌ 性能回归（REGRESSION）: {', '.join(rep.regressions)}")
+    else:
+        print("❌ 存在指标差异")
     return 1
 
 
@@ -185,8 +208,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_run)
 
     p = sub.add_parser("diff", help="对比两份 decoded.json（同档案回归对比，忽略时间戳）")
-    p.add_argument("a", help="A 的 decoded.json 路径")
-    p.add_argument("b", help="B 的 decoded.json 路径")
+    p.add_argument("a", help="A 的 decoded.json 路径（--perf 时为 perf.json）")
+    p.add_argument("b", help="B 的 decoded.json 路径（--perf 时为 perf.json）")
+    p.add_argument("--perf", action="store_true",
+                   help="改为对比两份 perf.json（性能指标回归，ADR-028）："
+                        "逐指标 median/Δ 对照，超过 [runs.*.perf.thresholds] 判 REGRESSION")
+    p.add_argument("--config", help="阈值配置路径（--perf 时用于 REGRESSION 判定；"
+                                    f"缺省 ./{CONFIG_NAME}，无配置只呈现不判定）")
     p.add_argument("--out", help="对比报告另存路径（Markdown）")
     p.add_argument("--max", type=int, default=8, help="最多展示的差异条数（默认 8）")
     p.set_defaults(fn=cmd_diff)

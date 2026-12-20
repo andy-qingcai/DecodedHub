@@ -53,7 +53,7 @@ MCP 的 `lock_protocol.protocol` schema 由这个矩阵生成 enum，其他可�
 | `unlock_protocol` | `source?` | 解除某源协议锁；全部解除回 SOURCE_LOCKED。 |
 | `save_profile` | `name`、`description?` | 把当前源定义 + 协议锁固化为 `profiles/<name>.json`（可 git/共享）。 |
 
-### 阶段 READY（追加 7 个，共 18；均带 `source` 参数，唯一源可省）
+### 阶段 READY（追加 9 个，共 20；除 `bind_pipeline` 外均带 `source` 参数，唯一源可省）
 
 | 工具 | 参数 | 行为 |
 |---|---|---|
@@ -64,6 +64,8 @@ MCP 的 `lock_protocol.protocol` schema 由这个矩阵生成 enum，其他可�
 | `render_analog` | `source?`、`channel?`、`t_min/t_max?` | 该源模拟波形图（仅模拟源，否则引导性错误）。 |
 | `inspect_graph` | `source?` | 该源解码 DAG（节点/边/参数）文本形式。 |
 | `redecode` | `params`、`source?` | `run_decode(overrides)` 的别名语义化入口。 |
+| `bind_pipeline` | `name`、`tap?`、`chain` | 绑定管线（ADR-019）：tap 上游锁输出串通用节点链成独立报告 sink；管线可再被 tap。 |
+| `get_perf_metrics` | `metrics`（指标声明表）、`source?`、`protocol?`、`format?=md/json` | 性能度量（ADR-028）：对最近一次解码事件做 first_after/duration/gap 时间统计（n/unmatched/min/median/p95/max，p95 nearest-rank）。CI 批量对比走 `decodehub diff --perf`。 |
 
 > `run_decode` 与 `redecode` 合并为一个实现，两个名字降低 LLM 误用率；如嫌冗余可在配置中只启用其一。
 
