@@ -238,6 +238,53 @@ class TestStats:
 
 # -------------------------------------------------------------- 辅助函数 ---
 
+class TestCsLeadClocks:
+    """encode_spi 的 cs_lead_clocks（ADR-028 §5）：CS 激活 → 首采样沿被拉长 N 个位时钟。"""
+
+    def test_lead_measured_via_first_after(self, tmp_path):
+        from decodehub.decode.synth import encode_spi, save_kingst_csv
+
+        def cs_gap_us(lead: int) -> float:
+            csv = tmp_path / f"lead{lead}.csv"
+            save_kingst_csv(encode_spi([0xA5, 0x5A], freq=2e6, cs_lead_clocks=lead), csv)
+            from decodehub.acquisition.service import load_capture
+            from decodehub.app import services
+            from decodehub.app.session import SessionState
+
+            state = SessionState()
+            services.ingest(state, str(csv), "kingst_csv", {})
+            services.lock_protocol(state, "spi", {"clk": "CLK", "mosi": "MOSI", "cs": "CS"},
+                                   None)
+            services.run_decode(state, None, None)
+            events = next(iter(state.reports.values())).events
+            m = compute_metric(events, spec(name="d", **{"from": "spi.transfer",
+                                                         "to": "spi.word"}))
+            return m["stats"]["median"]
+
+        base = cs_gap_us(0)                       # 无 lead：恰 1 个位时钟 = 0.5µs
+        assert base == pytest.approx(0.5, abs=0.05)
+        assert cs_gap_us(19) == pytest.approx(base + 19 * 0.5, abs=0.05)  # +lead 时长
+
+    def test_lead_zero_keeps_waveform_unchanged(self):
+        import numpy as np
+
+        from decodehub.decode.synth import encode_spi
+
+        words = [0x12, 0x34, 0x56]
+        a = encode_spi(words, freq=1e6, cs_words=[2, 1])
+        b = encode_spi(words, freq=1e6, cs_words=[2, 1], cs_lead_clocks=0)
+        assert a.t_end == b.t_end and a.edges_t.shape == b.edges_t.shape
+        assert np.array_equal(a.edges_t, b.edges_t) and np.array_equal(a.edges_levels, b.edges_levels)
+
+    def test_negative_and_non_int_rejected(self):
+        from decodehub.decode.synth import encode_spi
+
+        with pytest.raises(ValueError, match="cs_lead_clocks 必须 ≥ 0"):
+            encode_spi([0x01], cs_lead_clocks=-1)
+        with pytest.raises(ValueError, match="cs_lead_clocks 必须是整数"):
+            encode_spi([0x01], cs_lead_clocks=1.5)
+
+
 class TestHelpers:
     def test_event_from_dict_base_fields(self):
         # decoded.json 的事件 dict（手写，避免 kind 注册依赖——perf 不依赖呈现注册）
