@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+- Add the performance-metrics layer (ADR-028): configurable timing statistics
+  over decoded events, pure and protocol-agnostic (`decode/perf.py`, one
+  implementation shared by toml config and the new MCP tool). Three metric
+  modes with pinned semantics — `first_after` (window `inside` =
+  `[from.t_start, from.t_end]` closed / `open` = up to the next from event,
+  unmatched counted honestly, matching never consumes), `duration`, and `gap`
+  (adjacent sorted from-events, empty for n<2) — with nearest-rank p95
+  (ascending item `ceil(0.95·n)`, no interpolation), stats computed in seconds
+  and emitted in us/ms/s. Runs with `[runs.*.perf]` produce `perf.json`
+  (machine-readable, instances detail + config_sha) and `perf.md` per capture
+  set, plus a `perf` summary key in summary.json; index.md mentions the perf
+  artifacts. Incremental runs fold the perf config into every sink fingerprint
+  (changing metrics/thresholds forces a full rerun; unchanged config reuses the
+  old perf.json). New `decodehub diff --perf A/perf.json B/perf.json
+  [--config …]` compares per-metric medians (with min/max/n/unmatched) and the
+  signed Δ (new−old); a median regression exceeding the declared `regress_us`
+  is flagged REGRESSION and any difference exits 1 (same contract as the
+  decoded.json diff); malformed perf.json fails fast as ConfigError.
+  `encode_spi` gains `cs_lead_clocks: int = 0` (CS asserted, CLK idles N bit
+  periods before the first word; edge-free so decoding is unaffected; default 0
+  keeps existing waveforms byte-identical). End-to-end demo in
+  `examples/perf-demo/`: the same SPI transactions synthesized slow
+  (cs_lead_clocks=19, ≈10µs CS→first-edge) vs fast (0, ≈0.5µs); measured
+  medians 10µs → 0.5µs, `diff --perf` reports Δ=−9.5µs (improvement direction,
+  no REGRESSION by design) and +9.5µs with REGRESSION in the reversed order,
+  exit code 1. MCP gains the stage-3 read-only tool `get_perf_metrics`
+  (metric declarations as arguments; progressive disclosure 6/11/19 → 6/11/20).
 - Fixed (decode/swd): SWD parity polarity was inverted relative to ARM
   IHI0031 B4.2.2. The spec's even-parity convention is "if the number of
   bits set to 1 is odd, then the parity bit is set to 1" (total 1s

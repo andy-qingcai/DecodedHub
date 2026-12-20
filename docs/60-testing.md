@@ -9,7 +9,7 @@
 | 单元 | `tests/unit/` | 内核操作（select/level_at/压缩往返）、嗅探规则表、各适配器、图验证五规则、求值缓存/部分求值 | 仅 `shared/acquisition/decode`，无 IO（样本在 `tests/data/`） |
 | 属性 | `tests/property/` | 合成→解码往返矩阵（下表）；`hypothesis` 风格由自写随机循环实现（少依赖） | `decode/synth.py` |
 | 集成 | `tests/integration/` | 真实样本全链路：kingst CSV/bin/kvdat → Capture → （KV/BIN 位流一致性比对）；demo 场景端到端 | `tests/data/` 真实文件副本 |
-| MCP | `tests/mcp/` | in-memory client-server 会话：初始化能力宣告、阶段过滤（6/11/18）、lock 后 list_changed、门禁错误、READY 全工具走通含 ImageContent | `mcp.shared.memory` |
+| MCP | `tests/mcp/` | in-memory client-server 会话：初始化能力宣告、阶段过滤（6/11/20）、lock 后 list_changed、门禁错误、READY 全工具走通含 ImageContent | `mcp.shared.memory` |
 
 ## 往返测试矩阵（属性层）
 
@@ -212,6 +212,15 @@
 | SMB1 | 随机矩阵 ×3 种子：全操作词表（Send/Receive Byte、Write/Read Byte、Word、Process Call、Block W/R count 2..32）× pec on/off × 随机 addr/command/data（掺 0x00/0xFF/0x55/0xAA 形态）× freq {50k,100k,400k}；歧义锚点：block_read(count=3) 带 PEC 判别可还原、无 PEC 按固定形状优先（process_call）；auto 探测 pec_ok / 无 PEC 流量零误报 / 翻转报 pec；编码端 fail fast（未知 op、count=1、block 33）；final_nack 透传 | decode(encode_smbus→encode_i2c)==x：op/addr/command/data/pec_ok 逐字段零误差；错误即字段解码不中断；to_dict 过 schema；事件全局时间有序 |
 | SMB2 | 错误注入（图路径 lock i2c→lock smbus）：PEC 字节翻转（auto）、write/read 侧 block count=33、波形截断（末笔无 STOP）、读末字节 NACK | `pec`/`block_len`/`truncated`/`nack` 错误字段各就位，缺陷不中断后续事务；字节照实呈现 |
 | SMB3 | 分层链编排：上游未锁报错、锁定回执、chained 图形状、upstream_key/指纹/注入映射继承、两层报告并存、档案 save/open 重建链（i2c_source 物化） | 全部按 ADR-027 语义成立；smbus.transaction 逐字段无损 |
+| P1 | 三种 mode 语义（first_after 值/窗口闭区间边界、open 半开到下一 from、duration、gap 排序相邻）；unmatched 诚实计数；匹配不消耗（重叠 from 同 to 双命中）；gap n<2 空指标 | tests/unit/test_perf.py：值与 instances 逐字段符合 ADR-028 定义 |
+| P2 | p95 nearest-rank 锚点（n=1/2/19/20/21/40/100）；median 偶数取中；单位换算 us/ms/s；9 位有效数字舍入；空输入全 None | tests/unit/test_perf.py |
+| P3 | 指标声明校验拒绝项：strict keys、非法 mode/window/unit、from==to、duration/gap 多写 to、族通配、缺 from | tests/unit/test_perf.py + tests/unit/test_config_perf.py |
+| P4 | [runs.X.perf] 配置：threshold 无对应 metric / 未知键 / 非正值 / 空 metrics 拒绝；无 perf 节 = None；validate 对 perf 声明期错误退出码 1 | tests/unit/test_config_perf.py |
+| P5 | perf-demo 端到端（examples/perf-demo 真跑）：两 run 产出 perf.json/perf.md、slow median≈10µs / fast<1µs、summary perf 摘要键、index 提及 | tests/integration/test_perf_metrics.py |
+| P6 | diff --perf：slow→fast Δ=−9.5µs 差异退出码 1 不判 REGRESSION；fast→slow +9.5µs REGRESSION；自身对比退出码 0；无阈值只呈现；坏结构 fail fast | tests/integration/test_perf_metrics.py |
+| P7 | 增量指纹：不改 perf 配置旧 perf.json 沿用（mtime 不变、sink 全 skipped）；改指标/阈值全部 sink 重算且 config_sha 随配置变；跳过时 summary perf 摘要取自旧文件 | tests/integration/test_perf_metrics.py |
+| P8 | MCP：get_perf_metrics 出现于 stage-3（工具数 6/11/20）、stage-1/2 不出现；duration 指标 md/json 两格式；from==to 声明错误 → isError 配置消息 | tests/mcp/test_progressive_disclosure.py |
+| P9 | encode_spi cs_lead_clocks：lead 拉长 CS 激活→首采样沿距离且无边沿解码透明；默认 0 既有波形逐字节不变；负值/非整数 ValueError | tests/integration/test_perf_metrics.py（demo 路径）+ tests/property/test_i2c_spi_roundtrip.py（缺省回归） |
 
 ## 真实样本（`tests/data/`，自本机采集目录复制的小文件）
 

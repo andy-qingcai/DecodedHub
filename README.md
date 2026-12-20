@@ -12,9 +12,10 @@
 | 每种采集器导出格式都不同，脚本一次性       | 格式嗅探 + 10 个适配器 → 统一信号模型（`DigitalWave` 位域跳变 IR / `AnalogChannel` 紧凑时间轴）                                                |
 | **多台采集器同时采集，各自孤立**       | **多源并行分析（Project）**：`add_source` 追加各设备导出 → **每源独立锁协议**（可不同协议）→ `run_decode()` 一次并行解码全部 → 按源取事件/渲染/导出（制品目录天然隔离）；追加源零破坏 |
 | 解析复杂多变，函数式写法失控           | **图（DAG）节点流水线**：类型化端口、构建期五规则验证、拉式记忆化求值、`inspect_graph` 可检视                                                            |
-| MCP 工具 schema 淹没 LLM 上下文 | **三阶段渐进式暴露**：初始 6 工具 → 锁定数据源后 11 → 锁定协议后 18（`tools/list_changed` 实测生效 + 服务端门禁兜底）                                      |
+| MCP 工具 schema 淹没 LLM 上下文 | **三阶段渐进式暴露**：初始 6 工具 → 锁定数据源后 11 → 锁定协议后 20（`tools/list_changed` 实测生效 + 服务端门禁兜底）                                      |
 | **IO/仪器固定的重复调试，每次重新配置**  | **工程档案（Profile）**：`save_profile` 固化源定义+协议锁（通道角色钉死）→ 之后 `open_project(files)` 一步直达 READY；接线错误在打开时即被防线拦截                |
 | **团队/CI 的解码仍要 LLM 在场**       | **项目配置 + headless CLI（ADR-015）**：`decodehub.toml`（glob 批量 + 导出/渲染管线）→ `decodehub run` 一条命令出 index/summary；`diff` 做事件流回归对比                        |
+| **固件改代码后性能差异无法量化**         | **性能度量层（ADR-028）**：`[runs.*.perf]` 声明指标（first_after/duration/gap，如 SPI CS 激活→首时钟沿延迟）→ 产出 `perf.json`/`perf.md` 统计（n/unmatched/min/median/p95/max）→ `diff --perf` 两次运行对照 + `regress_us` 阈值判 REGRESSION |
 | 解码结果难读                   | 图文配对：时序图帧 span 编号 ↔ Markdown 事件表；JSON/CSV 导出落盘                                                                        |
 
 ## 快速开始
@@ -103,6 +104,8 @@ decodehub validate            # 校验配置/档案/采集绑定（CI 首道防�
 decodehub run                 # 批量解码 → reports/main/<采集集>/ + index.md
 decodehub diff reports/main/001_old/decoded.json reports/main/001_new/decoded.json
                               # 事件流回归对比（忽略时间戳；不同则退出码 1）
+decodehub diff --perf reports/main/001_old/perf.json reports/main/001_new/perf.json
+                              # 性能指标回归（ADR-028；median 回退超阈值 → REGRESSION）
 ```
 
 档案/配置可提交进固件仓库进 code review；`schemas/profile.v1.schema.json`
@@ -132,6 +135,7 @@ lock_protocol(protocol="i2c", source="la")    # LA 锁 I2C
 lock_protocol(protocol="uart", source="scope")# 示波器锁 UART（各源独立）
 run_decode()                                  # 一次并行解码全部已锁源
 get_events(source="la", kind="i2c.transfer")  # 按源分页表格
+get_perf_metrics(metrics={…})                 # 事件时间统计（ADR-028，如 CS→首CLK 延迟）
 render_timing(source="la", t_min=0, t_max=0.001)  # PNG（内联+落盘）+ 配对表
 export_events(format="csv", source="scope")   # out/<capture_id>/events.csv（按源隔离）
 ```

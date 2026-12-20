@@ -69,6 +69,21 @@ t_max = 0.002
 max_frames = 60
 dpi = 150
 
+# ---- 可选：性能度量（ADR-028）——事件时间统计，产出 perf.json/perf.md ----
+[runs.main.perf.metrics.cs_to_first_clk]
+from = "spi.transfer"              # 起点 kind（精确匹配；族通配明确不支持）
+to = "spi.word"                    # 终点 kind（first_after 必填且 ≠ from）
+mode = "first_after"               # first_after | duration | gap
+window = "inside"                  # first_after 专用：inside=[from.t_start, from.t_end]
+                                   #                open=到下一个 from 事件为止
+unit = "us"                        # 输出单位 us/ms/s（内部一律秒）
+[runs.main.perf.metrics.gap_transfer]
+from = "spi.transfer"              # duration/gap 只度量 from 自身（省略 to/window）
+mode = "gap"
+unit = "us"
+[runs.main.perf.thresholds.cs_to_first_clk]
+regress_us = 2.0                   # 可选：diff --perf 时 median 回退超 2µs → REGRESSION
+
 # ---- 可选：管线（ADR-020）——tap 上游协议锁的输出，独立报告/导出/渲染 ----
 [runs.main.pipelines.frames]       # 报告键 = 源|管线名
 tap = "uart"                       # 上游锁（协议名 / 源|协议；唯一锁可省）
@@ -102,7 +117,8 @@ summary = "sum.json"                     # 运行汇总（CI）
 - **批量语义**：glob 命中 N>1 的别名是主变量（按文件名字典序）；
   命中 1 个的别名广播；多个主变量数量不一致 → 明确报错。
 - 每个采集集产物：`out_dir/<run>/<label>/` 下 `decoded.json`（机器可读全量
-  事件，恒产生）+ `events.*` 导出 + 渲染图；批量 label 为 `001_文件名`。
+  事件，恒产生）+ `events.*` 导出 + 渲染图 + `perf.json`/`perf.md`（声明了
+  `[runs.*.perf]` 时，ADR-028）；批量 label 为 `001_文件名`。
 
 ## 命令
 
@@ -113,6 +129,7 @@ decodehub run [配置路径]            # 解码全部采集集 → index.md + s
 decodehub run --run main --capture la=path/x.kvdat --out other_reports --fail-fast
 decodehub run --incremental        # 增量：只重算输入/配置有变化的锁与管线（ADR-025）
 decodehub diff A/decoded.json B/decoded.json --out diff.md
+decodehub diff --perf A/perf.json B/perf.json    # 性能指标回归（ADR-028，REGRESSION→退出码 1）
 ```
 
 ## 增量运行（ADR-025）
@@ -137,6 +154,7 @@ index 的"增量"列与 summary.json。注意：命名模板或配置一变即�
     decodehub validate
     decodehub run
     decodehub diff reports/main/001_baseline/decoded.json reports/main/001_latest/decoded.json
+    decodehub diff --perf reports/main/001_baseline/perf.json reports/main/001_latest/perf.json
 ```
 
 ## diff 语义
@@ -144,6 +162,34 @@ index 的"增量"列与 summary.json。注意：命名模板或配置一变即�
 两次运行的事件流**按报告键逐位对齐、忽略时间戳**（绝对时刻在两次采集中必然
 不同；签名 = 除 t_start/t_end 外的全部事件字段）。报告含每类型计数对照表与
 首批分歧点的两侧上下文。错位即差异——确定性解码下不做对齐猜测。
+
+## 性能度量与回归对比（ADR-028）
+
+`[runs.*.perf]` 声明指标后，每个采集集目录额外产出 `perf.json`（机器可读，
+含逐次 instances 明细与 config_sha）与 `perf.md`（统计表：n/unmatched/min/
+median/p95/max），`summary.json` 每 outcome 增 `perf` 摘要键。三种度量：
+
+- `first_after`：每个 from 事件到窗口内第一个 to 事件的距离（如 SPI 的
+  `spi.transfer` CS 激活 → 首个 `spi.word` 采样沿）。窗口 `inside` = 终点须
+  落在 `[from.t_start, from.t_end]`；`open` = 到下一个 from 事件为止。没找到
+  → `unmatched` 诚实计数。
+- `duration`：事件自身时长（t_end − t_start）。
+- `gap`：按时间排序的相邻 from 事件之间的间隔（下一个起点 − 本事件终点）。
+
+统计含 `p95`（nearest-rank：升序第 `ceil(0.95·n)` 个，不插值）。增量运行下
+perf 配置并入 sink 指纹：改指标/阈值 → 重算；不改 → 旧 perf.json 沿用。
+
+```bash
+decodehub diff --perf reports/main/001_old/perf.json reports/main/002_new/perf.json
+# 逐指标 median（附 min/max）与 Δ（新−旧，带符号）；阈值来自
+# [runs.*.perf.thresholds]（新 run 优先，缺项回退旧 run；无配置只呈现不判定）。
+# median 回退超 regress_us → 该行 REGRESSION；有差异退出码 1，完全一致 0。
+```
+
+典型固件性能回归 CI：改代码 → 重新采集 → `decodehub run` → `diff --perf`
+对照基线。flagship 示例（SPI CS→首CLK 延迟 10µs → 0.5µs，Δ≈−9.5µs）见
+`examples/perf-demo/`；MCP 侧等价能力是 stage-3 的 `get_perf_metrics` 工具
+（指标声明作参数，同一套语义）。
 
 ## 与 MCP 入口的关系
 

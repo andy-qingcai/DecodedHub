@@ -384,6 +384,46 @@ dpi = 150                      # 出图 DPI（≥50，缺省 150）
 
 ---
 
+## 7.5 `[runs.X.perf]`：性能度量（可选，ADR-028）
+
+声明**事件时间统计指标**后，每个采集集目录额外产出 `perf.json`（机器可读，
+含逐次 instances 明细与 `config_sha`）与 `perf.md`（人读统计表），`summary.json`
+每 outcome 增 `perf` 摘要键；`decodehub diff --perf` 对比两次运行并按阈值判
+REGRESSION。整节缺省 = 不产出 perf 制品。
+
+```toml
+[runs.main.perf.metrics.cs_to_first_clk]   # 指标名（自取，thresholds 引用它）
+from = "spi.transfer"                      # 必填：起点事件 kind（精确匹配，禁通配）
+to = "spi.word"                            # first_after 必填且 != from；duration/gap 禁写
+mode = "first_after"                       # 必填：first_after | duration | gap
+window = "inside"                          # 可选（仅 first_after）：inside | open，缺省 inside
+unit = "us"                                # 可选：us | ms | s，缺省 "us"
+[runs.main.perf.thresholds.cs_to_first_clk]  # 可选：仅 diff --perf 回归判定用
+regress_us = 2.0                           # 必填且 > 0：median 回退超 2µs → REGRESSION
+```
+
+三种 mode 的精确定义：
+
+| mode | 值 | 备注 |
+|---|---|---|
+| `first_after` | 每个	from 事件到窗口内**第一个** `t_start >= from.t_start` 的 to 事件：`to.t_start − from.t_start` | 窗口 `inside` = `[from.t_start, from.t_end]`（闭区间）；`open` = `[from.t_start, 下一个 from.t_start)`（半开，末尾无上界）。窗口内无 to → 计入 `unmatched`；匹配**不消耗** to 事件 |
+| `duration` | 每个	from 事件的 `t_end − t_start` | 省略 `to` 与 `window` |
+| `gap` | 按 (t_start, t_end) 排序的相邻 from 事件：`t[i+1].t_start − t[i].t_end` | n<2 → 空指标（n=0）；负值照实输出 |
+
+统计输出：`n / unmatched / min / mean / median / p95 / max`；**p95 用 nearest-rank**
+（升序第 `ceil(0.95·n)` 个，不插值）。校验规则：未知键即报错；`thresholds` 的键
+必须已在 `metrics` 里声明；`from == to`（first_after）、duration/gap 多写
+`to`/`window`、族通配 `族.*`、`regress_us <= 0` 都是声明期错误。
+
+归属规则（v1）：指标只消费**协议锁报告**的事件（管线 sink 不参与，避免过滤
+管线重复计数）；from kind 命中 0 份报告 = 空统计如实呈现，命中多份 = 报错拒绝
+猜归属（请拆 run）。增量运行下 perf 配置并入每个 sink 的指纹：改指标/阈值 →
+全部重算；不改 → 旧 perf.json 原地沿用。对比用法见
+[70-headless-cli.md](70-headless-cli.md) 的「性能度量与回归对比」与
+[ADR-028](adr/ADR-028-performance-metrics.md)。
+
+---
+
 ## 8. `[runs.X.pipelines]`：管线——对解码结果再加工（可选）
 
 管线 = **tap 一个上游锁（或另一条管线）的事件流，串一条通用节点链，产出一个
