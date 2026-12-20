@@ -21,6 +21,14 @@
     formats = ["csv", "md"]
     [runs.default.render]        # 可选
     timing = true
+    [runs.default.perf]          # 可选；性能度量（ADR-028），缺省不产出 perf 制品
+    [runs.default.perf.metrics.cs_to_first_clk]
+    from = "spi.transfer"        # 事件 kind 精确匹配；mode = first_after/duration/gap
+    to = "spi.word"
+    mode = "first_after"
+    unit = "us"
+    [runs.default.perf.thresholds.cs_to_first_clk]
+    regress_us = 2.0             # diff --perf 的 REGRESSION 阈值（median 回退，微秒）
 
 批量语义（expand_captures）：glob 命中 N>1 的别名为主变量，命中 1 的别名广播；
 两个以上别名同时 >1 且数量不等 → 报错（宁可不猜，也不做隐式笛卡尔积）。
@@ -40,6 +48,7 @@ from .profile import LockSpec, ProfileSpec, SourceSpec, chain_lock_problems, loa
 from .session import (duplicate_lock_key_problems, make_lock_key,
                       name_constraint_problems, sink_name_conflict_problems)
 from ..decode.bindings import normalize_chain_steps
+from ..decode.perf import MetricSpec, parse_metric_spec
 
 CONFIG_NAME = "decodehub.toml"
 EXPORT_FORMATS: tuple[str, ...] = EXPORT_FORMAT_KEYS  # 派生自导出格式注册表（ADR-019）
@@ -61,6 +70,19 @@ class RenderStep:
     t_max: float | None = None
     max_frames: int = 60
     dpi: int = 150
+
+
+@dataclass
+class PerfStep:
+    """性能度量声明（ADR-028）：指标表 + 可选回归阈值表。
+
+    metrics: 名 → MetricSpec（结构与校验单一权威在 decode/perf.parse_metric_spec，
+    toml 与 MCP 工具参数共用）；thresholds: 名 → {"regress_us": float}，
+    键必须已在 metrics 里声明（声明期查，拼错即报错）。
+    """
+
+    metrics: dict[str, MetricSpec] = field(default_factory=dict)
+    thresholds: dict[str, dict] = field(default_factory=dict)
 
 
 @dataclass
@@ -102,6 +124,7 @@ class RunSpec:
     captures: dict[str, str] = field(default_factory=dict)  # 源别名 → 路径/glob
     export: ExportStep | None = None
     render: RenderStep | None = None
+    perf: PerfStep | None = None         # 性能度量（ADR-028）；None = 不产出 perf 制品
     pipelines: dict[str, PipelineSpec] = field(default_factory=dict)
     out_dir: str | None = None           # 运行级产物根目录（缺省用 [project] 的）
     set_dir: str | None = None           # 采集集子目录模板，如 "{label}" 或 "sets/{label}"
@@ -231,6 +254,39 @@ def _parse_render(d: dict, where: str) -> RenderStep:
     )
 
 
+def _parse_perf(d: dict, where: str) -> PerfStep:
+    """[runs.X.perf] → PerfStep（仿 _parse_export：strict keys + 声明期校验）。
+
+    指标结构校验在 decode/perf.parse_metric_spec（与 MCP 工具参数同源）；
+    这里只补 perf 节自身的规则：metrics 必填非空、thresholds 键必须在
+    metrics 里、regress_us 必须是正数。
+    """
+    _strict_keys(d, {"metrics", "thresholds"}, where)
+    metrics_t = _table(d, "metrics", where, required=True) or {}
+    if not metrics_t:
+        raise ConfigError(f"{where}: metrics 不能为空（至少声明一个指标）")
+    metrics = {name: parse_metric_spec(name, raw, f"{where}.metrics")
+               for name, raw in metrics_t.items()}
+    thresholds_t = _table(d, "thresholds", where) or {}
+    thresholds: dict[str, dict] = {}
+    for name, t in thresholds_t.items():
+        w = f"{where}.thresholds.{name}"
+        if not isinstance(t, dict):
+            raise ConfigError(f"{w}: 必须是表")
+        _strict_keys(t, {"regress_us"}, w)
+        if name not in metrics:
+            raise ConfigError(
+                f"{w}: 阈值对应的指标 {name!r} 未在本 run 的 perf.metrics 里声明"
+                f"（已声明: {sorted(metrics)}）")
+        v = _get_float(t, "regress_us", w)
+        if v is None:
+            raise ConfigError(f"{w}: 缺少必填字段 regress_us（median 回退阈值，微秒）")
+        if v <= 0:
+            raise ConfigError(f"{w}: regress_us 必须 > 0，实际为 {v}")
+        thresholds[name] = {"regress_us": v}
+    return PerfStep(metrics=metrics, thresholds=thresholds)
+
+
 def _parse_inline_decode(d: dict, run_name: str, where: str) -> ProfileSpec:
     """[runs.X.decode] 内联解码定义 → ProfileSpec（与档案 JSON 同一模型）。"""
     _strict_keys(d, {"sources", "locks"}, where)
@@ -336,8 +392,8 @@ def _parse_naming(d: dict, where: str) -> NamingSpec:
 
 def _parse_run(name: str, d: dict) -> RunSpec:
     where = f"runs.{name}"
-    _strict_keys(d, {"profile", "decode", "captures", "export", "render", "pipelines",
-                     "out_dir", "set_dir", "naming"}, where)
+    _strict_keys(d, {"profile", "decode", "captures", "export", "render", "perf",
+                     "pipelines", "out_dir", "set_dir", "naming"}, where)
     profile_name = _get_str(d, "profile", where)
     decode = _table(d, "decode", where)
     if profile_name and decode:
@@ -354,6 +410,7 @@ def _parse_run(name: str, d: dict) -> RunSpec:
 
     export_t = _table(d, "export", where)
     render_t = _table(d, "render", where)
+    perf_t = _table(d, "perf", where)
     pipelines_t = _table(d, "pipelines", where) or {}
     pipelines = {pname: _parse_pipeline(pname, pd, f"{where}.pipelines.{pname}")
                  for pname, pd in pipelines_t.items()}
@@ -384,6 +441,7 @@ def _parse_run(name: str, d: dict) -> RunSpec:
         captures=captures,
         export=_parse_export(export_t, f"{where}.export") if export_t else None,
         render=_parse_render(render_t, f"{where}.render") if render_t else None,
+        perf=_parse_perf(perf_t, f"{where}.perf") if perf_t else None,
         pipelines=pipelines,
         out_dir=_get_str(d, "out_dir", where),
         set_dir=set_dir,
