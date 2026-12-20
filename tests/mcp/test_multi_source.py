@@ -49,7 +49,7 @@ class TestMultiSourceMcp:
             res = await client.call_tool("lock_protocol", {
                 "protocol": "uart", "source": "probe", "params": {"baud": "auto"}})
             assert "锁 `probe|uart` 已锁定" in _text(res)
-            assert len((await client.list_tools()).tools) == 19
+            assert len((await client.list_tools()).tools) == 20  # READY 含 get_perf_metrics（ADR-028）
 
             # 多源时缺省 lock_protocol → 引导指定 source
             res = await client.call_tool("lock_protocol", {"protocol": "uart"})
